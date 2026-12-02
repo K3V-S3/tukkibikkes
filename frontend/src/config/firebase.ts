@@ -22,7 +22,7 @@ export interface GoogleAccountProfile {
   name: string;
   email: string;
   photoURL?: string | null;
-  idToken?: string;
+  idToken: string;
 }
 
 export async function signInWithGooglePopup(): Promise<GoogleAccountProfile> {
@@ -31,7 +31,7 @@ export async function signInWithGooglePopup(): Promise<GoogleAccountProfile> {
   if (!user.email) {
     throw new Error('No se pudo obtener el correo electrónico de tu cuenta de Google.');
   }
-  const idToken = await user.getIdToken().catch(() => undefined);
+  const idToken = await user.getIdToken();
   return {
     uid: user.uid,
     name: user.displayName || user.email.split('@')[0] || 'Usuario Google',
