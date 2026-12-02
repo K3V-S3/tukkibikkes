@@ -165,9 +165,8 @@ async function deliverVerificationCodeEmail(
         body: JSON.stringify({
           sender: { name: 'TUKI BIKES', email: brevoSender },
           to: [{ email }],
-          subject,
-          textContent,
-          htmlContent,
+          templateId: 2,
+          params: { code },
         }),
       });
       if (brevoRes.ok) return true;
