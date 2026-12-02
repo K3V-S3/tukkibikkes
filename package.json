@@ -1,0 +1,16 @@
+{
+  "name": "tuki-bikes",
+  "private": true,
+  "version": "1.0.0",
+  "description": "TUKI BIKES en Cloudflare Workers + D1",
+  "scripts": {
+    "build": "npm --prefix frontend ci && npm --prefix frontend run build",
+    "deploy": "wrangler deploy && wrangler d1 migrations apply DB --remote",
+    "dev": "wrangler dev",
+    "db:local": "wrangler d1 migrations apply DB --local",
+    "db:remote": "wrangler d1 migrations apply DB --remote"
+  },
+  "devDependencies": {
+    "wrangler": "^4.102.0"
+  }
+}

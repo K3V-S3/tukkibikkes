@@ -1,0 +1,292 @@
+@import url('https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@400;500;600;700;800;900&family=Inter:wght@300;400;500;600;700&display=swap');
+@import 'tailwindcss';
+
+@theme {
+  --font-display: 'Barlow Condensed', sans-serif;
+  --font-sans: 'Inter', sans-serif;
+  --color-charcoal: #0B0D0E;
+  --color-ink: #080909;
+  --color-graphite: #171A1C;
+  --color-border: #2B3032;
+  --color-lime: #B7F34A;
+  --color-lime-hover: #D2FF70;
+  --color-tech: #27C7C2;
+  --color-muted: #A6ADB0;
+  --color-disabled: #687176;
+}
+
+:root {
+  color-scheme: dark;
+  --bg-primary: #0B0D0E;
+  --bg-deep: #080909;
+  --bg-panel: #171A1C;
+  --border-color: #2B3032;
+  --text-primary: #FFFFFF;
+  --text-secondary: #A6ADB0;
+  --text-muted: #828C91;
+  --surface-subtle: rgb(255 255 255 / 0.05);
+  --surface-strong: rgb(255 255 255 / 0.1);
+  --brand-action: #B7F34A;
+  --brand-hover: #D2FF70;
+  --brand-text: #B7F34A;
+  --product-card: #F4F6F6;
+  --product-image-bg: #E9EDEE;
+  --hero-bg: #080909;
+  --hero-overlay: rgb(11 13 14 / 0.72);
+}
+
+[data-theme='light'] {
+  color-scheme: light;
+  --bg-primary: #E9EDEB;
+  --bg-deep: #F8FAF9;
+  --bg-panel: #F4F6F5;
+  --border-color: #C7CFCC;
+  --text-primary: #101415;
+  --text-secondary: #465155;
+  --text-muted: #5B6569;
+  --surface-subtle: rgb(11 13 14 / 0.05);
+  --surface-strong: rgb(11 13 14 / 0.1);
+  --brand-action: #78B82F;
+  --brand-hover: #8DCC42;
+  --brand-text: #47751D;
+  --product-card: #FAFBFA;
+  --product-image-bg: #E5EAE7;
+  --hero-bg: #080909;
+  --hero-overlay: rgb(8 9 9 / 0.72);
+}
+
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--border-color) transparent;
+}
+
+html,
+body,
+#root {
+  overflow-x: clip;
+  max-width: 100%;
+  width: 100%;
+}
+
+body {
+  background-color: var(--bg-primary);
+  color: var(--text-primary);
+  font-family: 'Inter', sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+::-webkit-scrollbar {
+  width: 6px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background-color: var(--border-color);
+  border-radius: 3px;
+}
+
+input:-webkit-autofill,
+input:-webkit-autofill:hover,
+input:-webkit-autofill:focus {
+  -webkit-box-shadow: 0 0 0 1000px var(--bg-panel) inset;
+  -webkit-text-fill-color: var(--text-primary);
+}
+
+.product-image-frame {
+  isolation: isolate;
+  background: radial-gradient(circle at 50% 42%, #FAFBFA 0%, #EEF1EF 68%, #DDE3E0 100%);
+}
+
+.product-image-frame img {
+  object-position: center;
+}
+
+.product-image-frame img.catalog-image-static {
+  object-fit: contain;
+  object-position: center;
+  padding: 0.65rem;
+  background: transparent;
+  mix-blend-mode: multiply;
+  filter: contrast(1.04) saturate(0.97);
+}
+
+.product-image-frame img.catalog-image-cover {
+  padding: 0;
+  object-fit: cover;
+  object-position: center;
+  mix-blend-mode: normal;
+  filter: contrast(1.03);
+}
+
+.product-image-frame img.catalog-image-detail {
+  padding: 0;
+  object-fit: cover;
+  object-position: center;
+  background: transparent;
+  mix-blend-mode: multiply;
+  filter: contrast(1.04) saturate(0.98);
+}
+
+html {
+  scroll-behavior: auto;
+}
+
+[data-scroll-reveal] {
+  opacity: 0;
+  transform: translate3d(0, 48px, 0) scale(0.97);
+  transition:
+    opacity 0.72s cubic-bezier(0.16, 1, 0.3, 1),
+    transform 0.78s cubic-bezier(0.16, 1, 0.3, 1);
+  will-change: opacity, transform;
+}
+
+[data-scroll-reveal][data-reveal-state='below'] {
+  opacity: 0;
+  transform: translate3d(0, 48px, 0) scale(0.97);
+}
+
+[data-scroll-reveal][data-reveal-state='above'] {
+  opacity: 0;
+  transform: translate3d(0, -48px, 0) scale(0.97);
+}
+
+[data-scroll-reveal='left'][data-reveal-state='below'],
+[data-scroll-reveal='left'][data-reveal-state='above'] {
+  opacity: 0;
+  transform: translate3d(-48px, 0, 0) scale(0.98);
+}
+
+[data-scroll-reveal='right'][data-reveal-state='below'],
+[data-scroll-reveal='right'][data-reveal-state='above'] {
+  opacity: 0;
+  transform: translate3d(48px, 0, 0) scale(0.98);
+}
+
+[data-scroll-reveal][data-reveal-state='visible'] {
+  opacity: 1;
+  transform: translate3d(0, 0, 0) scale(1);
+}
+
+@keyframes fadeSlideUp {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 22px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes heroDrift {
+  0% {
+    transform: scale(1.02) translate3d(0, 0, 0);
+  }
+  50% {
+    transform: scale(1.06) translate3d(-0.6%, -0.4%, 0);
+  }
+  100% {
+    transform: scale(1.02) translate3d(0, 0, 0);
+  }
+}
+
+@keyframes toastPop {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 6px, 0) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+.animate-fade-up {
+  animation: fadeSlideUp 0.65s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.animate-delay-1 {
+  animation-delay: 80ms;
+}
+
+.animate-delay-2 {
+  animation-delay: 160ms;
+}
+
+.animate-delay-3 {
+  animation-delay: 240ms;
+}
+
+.animate-hero-drift {
+  animation: heroDrift 18s ease-in-out infinite;
+  will-change: transform;
+}
+
+.animate-toast-pop {
+  animation: toastPop 0.28s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.nav-link-fluid {
+  position: relative;
+}
+
+.nav-link-fluid::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -4px;
+  height: 2px;
+  border-radius: 2px;
+  background-color: var(--brand-action);
+  transform: scaleX(0);
+  transform-origin: left center;
+  transition: transform 0.28s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.nav-link-fluid:hover::after {
+  transform: scaleX(1);
+}
+
+.card-fluid {
+  transition:
+    transform 0.42s cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 0.55s cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 0.25s ease,
+    box-shadow 0.35s cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: transform, opacity;
+}
+
+.card-fluid:hover {
+  transform: translate3d(0, -6px, 0);
+  box-shadow: 0 20px 38px -18px rgb(0 0 0 / 0.55);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+  [data-scroll-reveal] {
+    opacity: 1 !important;
+    transform: none !important;
+    transition: none !important;
+  }
+  .animate-fade-up,
+  .animate-hero-drift,
+  .animate-toast-pop {
+    animation: none !important;
+  }
+  .card-fluid,
+  .nav-link-fluid::after {
+    transition: none !important;
+  }
+  .card-fluid:hover {
+    transform: none !important;
+  }
+}
+

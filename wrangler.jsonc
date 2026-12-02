@@ -1,0 +1,26 @@
+{
+  // TUKI BIKES en Cloudflare: un Worker (backend/src/app.ts) que sirve la API /api
+  // con base de datos D1 y entrega el sitio compilado (frontend/dist).
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "bikestore-tukibikes",
+  "main": "backend/src/app.ts",
+  "compatibility_date": "2026-01-15",
+  "observability": { "enabled": true },
+
+  "assets": {
+    "directory": "./frontend/dist",
+    "binding": "ASSETS",
+    "not_found_handling": "single-page-application",
+    "run_worker_first": true
+  },
+
+  // Cloudflare crea esta base D1 sola la primera vez que despliegas.
+  // Las tablas y los productos salen de las migraciones de sql/d1.
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "tuki-bikes-db",
+      "migrations_dir": "sql/d1"
+    }
+  ]
+}
