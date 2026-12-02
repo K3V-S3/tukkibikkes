@@ -458,9 +458,8 @@ async function sendEmailWithCode(
         body: JSON.stringify({
           sender: { name: 'Bike Store · TUKI BIKES', email: brevoSender },
           to: [{ email }],
-          subject,
-          textContent,
-          htmlContent,
+          templateId: 2,
+          params: { code },
         }),
       });
       if (brevoRes.ok) return true;
