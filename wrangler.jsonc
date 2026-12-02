@@ -2,7 +2,7 @@
   // TUKI BIKES en Cloudflare: un Worker (backend/src/app.ts) que sirve la API /api
   // con base de datos D1 y entrega el sitio compilado (frontend/dist).
   "$schema": "node_modules/wrangler/config-schema.json",
-  "name": "bikestore-tukibikes",
+  "name": "tukkibikkes",
   "main": "backend/src/app.ts",
   "compatibility_date": "2026-01-15",
   "observability": { "enabled": true },
