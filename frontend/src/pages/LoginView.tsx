@@ -22,7 +22,6 @@ export default function LoginView({ state, actions }: Props) {
   const [pendingVerifyEmail, setPendingVerifyEmail] = useState<string | null>(null);
   const [verifyCode, setVerifyCode] = useState('');
   const [verifyInfo, setVerifyInfo] = useState('');
-  const [verifyPreviewCode, setVerifyPreviewCode] = useState<string | undefined>(undefined);
   const [verifying, setVerifying] = useState(false);
 
   const redirectAfterLogin = () => {
@@ -83,7 +82,6 @@ export default function LoginView({ state, actions }: Props) {
     if (res.ok) {
       setPendingVerifyEmail(null);
       setVerifyCode('');
-      setVerifyPreviewCode(undefined);
       setVerifyInfo('Cuenta verificada. Ya puedes iniciar sesión con tu contraseña.');
     } else {
       setError(res.error || 'Código de verificación inválido o expirado.');
@@ -96,8 +94,9 @@ export default function LoginView({ state, actions }: Props) {
     setVerifyInfo('');
     const res = await resendVerification(pendingVerifyEmail);
     if (res.ok) {
-      setVerifyPreviewCode(res.verificationCode);
-      setVerifyInfo('Enviamos un nuevo código de verificación (válido por 30 minutos).');
+      setVerifyInfo(
+        'Enviamos un nuevo código de verificación a tu correo. Revisa tu bandeja o spam (válido por 30 minutos).',
+      );
     } else {
       setError(res.error || 'No se pudo reenviar el código.');
     }
@@ -195,20 +194,9 @@ export default function LoginView({ state, actions }: Props) {
                   Verifica tu correo electrónico
                 </h2>
                 <p className="text-xs text-[var(--text-secondary)]">
-                  Tu cuenta (<span className="text-[var(--text-primary)] font-medium">{pendingVerifyEmail}</span>) requiere verificación antes de iniciar sesión. El código vence en 30 minutos.
+                  Tu cuenta (<span className="text-[var(--text-primary)] font-medium">{pendingVerifyEmail}</span>) requiere verificación antes de iniciar sesión. Revisa tu bandeja o spam (vence en 30 minutos).
                 </p>
               </div>
-
-              {verifyPreviewCode && (
-                <div className="p-3 bg-[var(--surface-subtle)] border border-[var(--border-color)] rounded-xl">
-                  <p className="text-xs text-[var(--text-secondary)]">
-                    Código de verificación generado:{' '}
-                    <span className="tabular-nums font-bold text-[var(--brand-text)] tracking-widest">
-                      {verifyPreviewCode}
-                    </span>
-                  </p>
-                </div>
-              )}
 
               <div>
                 <label className="block text-[var(--text-secondary)] text-xs font-semibold uppercase tracking-widest mb-1.5">
