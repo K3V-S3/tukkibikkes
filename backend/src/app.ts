@@ -1,9 +1,9 @@
 import { isValidNewPassword, PASSWORD_POLICY_ERROR } from '../../frontend/src/utils/passwordPolicy';
 import { isValidEmail } from '../../frontend/src/utils/emailValidation';
-import { confirmPasswordReset, requestPasswordReset } from './services/passwordReset.service';
+import { confirmPasswordReset, registerWithEmailVerification, requestPasswordReset, resendEmailVerificationCode, verifyEmailCode } from './services/passwordReset.service';
 import { privateGeminiGroundingRoute, privateGeminiDemoStatus } from './services/privateGeminiGrounding.service';
 
-interface D1Stmt { bind(...args: unknown[]): D1Stmt; first<T=Record<string,unknown>>(): Promise<T|null>; all<T=Record<string,unknown>>(): Promise<{results:T[]}>; run(): Promise<unknown>; }
+interface D1Stmt { bind(...args: unknown[]): D1Stmt; first<T=Record<string,unknown>>(): Promise<T|null>; all<T=Record<string,unknown>>(): Promise<{results:T[]}>; run(): Promise<{ meta?: { changes?: number } }>; }
 interface DB { prepare(sql:string): D1Stmt; batch(statements:D1Stmt[]): Promise<unknown>; }
 interface Assets { fetch(request:Request): Promise<Response>; }
 interface ExecutionContextLike { waitUntil(promise: Promise<unknown>): void; }
@@ -11,7 +11,7 @@ interface Env { DB: DB; ASSETS: Assets; TUKI_DEPLOYMENT_STAGE?: string; GEMINI_D
 // Wompi está deliberadamente limitado a sandbox: no se aceptan PAN/CVV, no se declaran llaves y el pedido solo pasa de pending mediante webhook firmado (a implementar cuando existan credenciales sandbox).
 interface D1Result<T = Record<string, unknown>> { results: T[]; success?: boolean; meta?: Record<string, unknown>; }
 interface ProductRow { id:string; name:string; brand:string; category:string; price:number; original_price:number|null; description:string; specs_json:string; image_url:string; additional_images_json:string; stock:number; active:number; sold:number; rating:number; reviews_count:number; updated_at:string; }
-interface UserRow { id:string; name:string; email:string; role:string; active:number|boolean; created_at?:string; createdAt?:string; orders?:number; totalSpent?:number; }
+interface UserRow { id:string; name:string; email:string; document?:string; role:string; active:number|boolean; account_status?:string; accountStatus?:string; created_at?:string; createdAt?:string; orders?:number; totalSpent?:number; }
 const MAX_BODY = 64 * 1024;
 const jsonHeaders = { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' };
 const now = () => new Date().toISOString();
@@ -45,13 +45,15 @@ function parsedJson(v:unknown, fallback:any) { if(v!=null&&typeof v!=='string') 
 function orderShape(x:any) { const createdAt=x.created_at||x.date||now(),date=String(createdAt).slice(0,10),paymentMethod=x.paymentMethod||x.payment_method||'unpaid',shipping=parsedJson(x.shipping_json??x.shipping,{}); return { id:x.id,userId:x.user_id||x.userId||'',userName:x.user_name||x.userName||shipping?.name||'Cliente TUKI',total:Number(x.total)||0,status:x.status||'pending',date,paymentMethod,payment_method:paymentMethod,created_at:createdAt,items:parsedJson(x.items_json??x.items,[]),shipping }; }
 
 async function adminUsersList(db:DB) {
-  const r=await db.prepare(`SELECT u.id,u.name,u.email,u.role,u.active,u.created_at,COUNT(o.id) AS order_count,COALESCE(SUM(CASE WHEN o.payment_method <> 'unpaid' AND o.status <> 'cancelled' THEN o.total ELSE 0 END),0) AS paid_spent FROM users u LEFT JOIN orders o ON o.user_id=u.id GROUP BY u.id ORDER BY u.created_at DESC LIMIT 500`).all<any>();
+  const r=await db.prepare(`SELECT u.id,u.name,u.email,u.document,u.role,u.active,COALESCE(u.account_status, CASE WHEN u.active=1 THEN 'activo' ELSE 'suspendido' END) AS account_status,u.created_at,COUNT(o.id) AS order_count,COALESCE(SUM(CASE WHEN o.payment_method <> 'unpaid' AND o.status <> 'cancelled' THEN o.total ELSE 0 END),0) AS paid_spent FROM users u LEFT JOIN orders o ON o.user_id=u.id GROUP BY u.id ORDER BY u.created_at DESC LIMIT 500`).all<any>();
   return r.results.map((x:any)=>{
     const orders=Number(x.order_count)||0,totalSpent=Number(x.paid_spent)||0;
     return {
       ...x,
+      document:x.document||'',
       role: x.role === 'admin' ? 'admin' : 'customer',
       active:!!x.active,
+      accountStatus:x.account_status||(x.active?'activo':'suspendido'),
       createdAt:String(x.created_at||'').slice(0,10),
       orders,
       orderCount:orders,
@@ -82,11 +84,13 @@ async function currentUser(req:Request,db:DB):Promise<UserRow|null> {
   const raw=getSessionToken(req);
   if(!raw) return null;
   const h=await digest(raw);
-  const u=await db.prepare(`SELECT u.id,u.name,u.email,u.role,u.active,u.created_at FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.id_hash=? AND s.expires_at>? AND u.active=1`).bind(h,now()).first<UserRow>();
+  const u=await db.prepare(`SELECT u.id,u.name,u.email,u.document,u.role,u.active,COALESCE(u.account_status,'activo') AS account_status,u.created_at FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.id_hash=? AND s.expires_at>? AND u.active=1 AND COALESCE(u.account_status,'activo')='activo'`).bind(h,now()).first<UserRow>();
   if(!u) return null;
   return {
     ...u,
+    document: u.document || '',
     active: !!u.active,
+    accountStatus: u.account_status || 'activo',
     createdAt: String(u.created_at || '').slice(0, 10),
   };
 }
@@ -186,70 +190,92 @@ async function summary(req:Request,db:DB) {
 async function app(req:Request,env:Env,ctx?:ExecutionContextLike):Promise<Response> {
   const db=assertDb(env?.DB);
   const url=new URL(req.url);
-  if(req.method==='POST'&&url.pathname==='/api/auth/password-reset/request'){const b=await body(req);return requestPasswordReset(env,b.email,req.headers.get('CF-Connecting-IP')||'unknown',ctx);}
-  if(req.method==='POST'&&url.pathname==='/api/auth/password-reset/confirm'){const b=await body(req);return confirmPasswordReset(env,b.code||b.token,b.password,req.headers.get('CF-Connecting-IP')||'unknown',b.email);}
-  if(req.method==='GET'&&url.pathname==='/api/catalog') return catalog(db,url);
+  const clientIp = req.headers.get('cf-connecting-ip') || req.headers.get('x-forwarded-for') || 'unknown';
+  const ctxLike = ctx || { waitUntil: (_p: Promise<unknown>) => {} };
+
   if(req.method==='GET'&&url.pathname==='/api/bootstrap') return bootstrap(req,db);
-  if(req.method==='GET'&&url.pathname==='/api/session') { const u=await currentUser(req,db); return response({user:u}); }
-  if(req.method==='GET'&&url.pathname==='/api/ai/demo-status') return privateGeminiDemoStatus(req,env,db,await currentUser(req,db));
-  if(req.method==='POST'&&(url.pathname==='/api/ai/advisor'||url.pathname==='/api/ai/product-chat')) return privateGeminiGroundingRoute(req,env,db,await currentUser(req,db));
-  if(req.method==='POST'&&url.pathname==='/api/ai/product-summary') return summary(req,db);
-  const u=await currentUser(req,db);
+  if(req.method==='GET'&&url.pathname==='/api/catalog') return catalog(db,url);
+  if(req.method==='POST'&&url.pathname==='/api/summary') return summary(req,db);
+  if(url.pathname==='/api/private-gemini-grounding') return privateGeminiGroundingRoute(req,env as any,ctxLike);
+  if(req.method==='GET'&&url.pathname==='/api/private-gemini-grounding/status') return privateGeminiDemoStatus(env as any);
+
   if(req.method==='POST'&&url.pathname==='/api/auth/register'){
-    const b=await body(req),name=text(b.name,100),email=text(b.email,254).toLowerCase(),pw=typeof b.password==='string'?b.password:'';
-    if(name.length<2||!validEmail(email))return fail('datos de registro inválidos');if(!isValidNewPassword(pw))return fail(PASSWORD_POLICY_ERROR);
-    const ph=await passwordHash(pw),rawSession=randomB64(),stamp=now(),sessionHash=await digest(rawSession),expiresAt=new Date(Date.now()+30*86400000).toISOString();
-    const existing=await db.prepare('SELECT id FROM users WHERE lower(email)=lower(?)').bind(email).first<{id:string}>();
-    if(existing) return fail('Este email ya está registrado',409);
-    const uid=id('usr');
-    await db.prepare('INSERT INTO users(id,name,email,password_hash,password_salt,password_iterations,role,active,created_at) VALUES(?,?,?,?,?,?,\'customer\',1,?)').bind(uid,name,email,ph.hash,ph.salt,ph.iterations,stamp).run();
-    await db.prepare('INSERT INTO sessions (id_hash,user_id,expires_at,created_at) VALUES (?,?,?,?)').bind(sessionHash,uid,expiresAt,stamp).run();
-    const users=await adminUsersList(db);
-    return response({user:{id:uid,name,email,role:'customer',active:true,createdAt:stamp.slice(0,10),orders:0,totalSpent:0},users,sessionToken:rawSession},201,{'set-cookie':cookie('tuki_session',rawSession,2592000)});
+    const b=await body(req);
+    return registerWithEmailVerification(env as any, b, clientIp, ctxLike);
   }
+  if(req.method==='POST'&&url.pathname==='/api/auth/verify-email'){
+    const b=await body(req);
+    return verifyEmailCode(env as any, b?.email, b?.code, clientIp);
+  }
+  if(req.method==='POST'&&url.pathname==='/api/auth/resend-verification'){
+    const b=await body(req);
+    return resendEmailVerificationCode(env as any, b?.email, clientIp, ctxLike);
+  }
+  if(req.method==='POST'&&url.pathname==='/api/auth/password-reset/request'){
+    const b=await body(req);
+    return requestPasswordReset(env as any, b?.email, clientIp, ctxLike);
+  }
+  if(req.method==='POST'&&url.pathname==='/api/auth/password-reset/confirm'){
+    const b=await body(req);
+    return confirmPasswordReset(env as any, b?.code ?? b?.token, b?.password, clientIp, b?.email);
+  }
+
   if(req.method==='POST'&&url.pathname==='/api/auth/login'){
     const b=await body(req),email=text(b.email,254).toLowerCase(),pw=typeof b.password==='string'?b.password:'';
     if(!validEmail(email)||pw.length<1||pw.length>128)return fail('credenciales inválidas',401);
-    const row=await db.prepare('SELECT * FROM users WHERE lower(email)=lower(?)').bind(email).first<any>();
+    const row=await db.prepare("SELECT *, COALESCE(account_status, CASE WHEN active=1 THEN 'activo' ELSE 'suspendido' END) AS resolved_status FROM users WHERE lower(email)=lower(?)").bind(email).first<any>();
     if(!row)return fail('credenciales inválidas',401);
-    if(!row.active)return fail('cuenta desactivada',403);
     if(!(await verifyPassword(pw,row)))return fail('credenciales inválidas',401);
+    if(row.resolved_status==='pendiente'){
+      return response({error:'Debes verificar tu correo electrónico antes de iniciar sesión.',needsVerification:true,email:row.email},403);
+    }
+    if(!row.active||row.resolved_status==='suspendido')return fail('cuenta desactivada',403);
     const s=await session(db,row.id);
     const users=row.role==='admin'?await adminUsersList(db):undefined;
-    return response({user:{id:row.id,name:row.name,email:row.email,role:row.role,active:true,createdAt:String(row.created_at||'').slice(0,10),orders:0,totalSpent:0},...(users?{users}:{}),sessionToken:s},200,{'set-cookie':cookie('tuki_session',s,2592000)});
+    return response({user:{id:row.id,name:row.name,email:row.email,document:row.document||'',role:row.role,active:true,accountStatus:'activo',createdAt:String(row.created_at||'').slice(0,10),orders:0,totalSpent:0},...(users?{users}:{}),sessionToken:s},200,{'set-cookie':cookie('tuki_session',s,2592000)});
   }
   if(req.method==='POST'&&url.pathname==='/api/auth/google'){
     const b=await body(req),email=text(b.email,254).toLowerCase(),name=text(b.name,100)||email.split('@')[0]||'Usuario Google';
     if(!validEmail(email))return fail('correo de Google inválido',400);
-    const existing=await db.prepare('SELECT * FROM users WHERE lower(email)=lower(?)').bind(email).first<any>();
+    const existing=await db.prepare("SELECT *, COALESCE(account_status, CASE WHEN active=1 THEN 'activo' ELSE 'suspendido' END) AS resolved_status FROM users WHERE lower(email)=lower(?)").bind(email).first<any>();
     if(existing){
-      if(!existing.active)return fail('cuenta desactivada',403);
+      if(existing.resolved_status==='pendiente'){
+        await db.prepare("UPDATE users SET active=1,account_status='activo' WHERE id=?").bind(existing.id).run();
+      } else if(!existing.active){
+        return fail('cuenta desactivada',403);
+      }
       const s=await session(db,existing.id);
       const users=await adminUsersList(db);
-      return response({user:{id:existing.id,name:existing.name,email:existing.email,role:existing.role,active:true,createdAt:String(existing.created_at||'').slice(0,10),orders:0,totalSpent:0},users,sessionToken:s},200,{'set-cookie':cookie('tuki_session',s,2592000)});
+      return response({user:{id:existing.id,name:existing.name,email:existing.email,document:existing.document||'',role:existing.role,active:true,accountStatus:'activo',createdAt:String(existing.created_at||'').slice(0,10),orders:0,totalSpent:0},users,sessionToken:s},200,{'set-cookie':cookie('tuki_session',s,2592000)});
     }
     const ph=await passwordHash(randomB64(24)),uid=id('usr'),rawSession=randomB64(),stamp=now();
-    await db.prepare('INSERT INTO users(id,name,email,password_hash,password_salt,password_iterations,role,active,created_at) VALUES(?,?,?,?,?,?,\'customer\',1,?)').bind(uid,name,email,ph.hash,ph.salt,ph.iterations,stamp).run();
+    await db.prepare("INSERT INTO users(id,name,email,password_hash,password_salt,password_iterations,role,active,account_status,created_at) VALUES(?,?,?,?,?,?,'customer',1,'activo',?)").bind(uid,name,email,ph.hash,ph.salt,ph.iterations,stamp).run();
     await db.prepare('INSERT INTO sessions (id_hash,user_id,expires_at,created_at) VALUES (?,?,?,?)').bind(await digest(rawSession),uid,new Date(Date.now()+30*86400000).toISOString(),stamp).run();
     const users=await adminUsersList(db);
-    return response({user:{id:uid,name,email,role:'customer',active:true,createdAt:stamp.slice(0,10),orders:0,totalSpent:0},users,sessionToken:rawSession},201,{'set-cookie':cookie('tuki_session',rawSession,2592000)});
+    return response({user:{id:uid,name,email,document:'',role:'customer',active:true,accountStatus:'activo',createdAt:stamp.slice(0,10),orders:0,totalSpent:0},users,sessionToken:rawSession},201,{'set-cookie':cookie('tuki_session',rawSession,2592000)});
   }
   if(req.method==='POST'&&url.pathname==='/api/auth/logout'){
     const raw=getSessionToken(req);
     if(raw)await db.prepare('DELETE FROM sessions WHERE id_hash=?').bind(await digest(raw)).run();
     return response({ok:true},200,{'set-cookie':cookie('tuki_session','',0)});
   }
-  if(req.method==='POST'&&url.pathname==='/api/payments/wompi'){ if(!u)return fail('autenticación requerida',401); const b=await body(req); if(Object.keys(b||{}).some(k=>/pan|cvv|cvc|card(number)?|security/i.test(k)))return fail('no se aceptan datos de tarjeta',400); if(env.WOMPI_ENV!=='sandbox'||!env.WOMPI_PUBLIC_KEY||!env.WOMPI_INTEGRITY_SECRET)return fail('Wompi sandbox no configurado; el pedido permanece pending',503); return fail('Wompi sandbox requiere integración de checkout alojado y webhook firmado',501); }
-  if(req.method==='POST'&&url.pathname==='/api/checkout/demo'){if(env.TUKI_DEPLOYMENT_STAGE!=='private-demo')return fail('checkout demo disponible solo en copia privada',404);if(!u)return fail('autenticación requerida',401);return completeDemoCheckout(req,db,u);}
+  if(req.method==='POST'&&url.pathname==='/api/payments/wompi'){ const u=await currentUser(req,db); if(!u)return fail('autenticación requerida',401); const b=await body(req); if(Object.keys(b||{}).some(k=>/pan|cvv|cvc|card(number)?|security/i.test(k)))return fail('no se aceptan datos de tarjeta',400); if(env.WOMPI_ENV!=='sandbox'||!env.WOMPI_PUBLIC_KEY||!env.WOMPI_INTEGRITY_SECRET)return fail('Wompi sandbox no configurado; el pedido permanece pending',503); return fail('Wompi sandbox requiere integración de checkout alojado y webhook firmado',501); }
+  if(req.method==='POST'&&url.pathname==='/api/checkout/demo'){if(env.TUKI_DEPLOYMENT_STAGE!=='private-demo')return fail('checkout demo disponible solo en copia privada',404); const u=await currentUser(req,db); if(!u)return fail('autenticación requerida',401);return completeDemoCheckout(req,db,u);}
+  const u=await currentUser(req,db);
   if(!u) return fail('autenticación requerida',401);
   if(req.method==='PATCH'&&(url.pathname==='/api/me'||url.pathname==='/api/profile')){
     const b=await body(req),name=text(b.name,100),email=text(b.email,254).toLowerCase();
+    const nextDoc=typeof b.document==='string'?b.document.replace(/\D/g,'').slice(0,30):undefined;
     if(name.length<2||!validEmail(email))return fail('datos de perfil inválidos');
     const other=await db.prepare('SELECT id FROM users WHERE lower(email)=lower(?) AND id<>?').bind(email,u.id).first();
     if(other)return fail('correo ya registrado',409);
-    await db.prepare('UPDATE users SET name=?,email=? WHERE id=?').bind(name,email,u.id).run();
+    if(nextDoc!==undefined){
+      await db.prepare('UPDATE users SET name=?,email=?,document=? WHERE id=?').bind(name,email,nextDoc||null,u.id).run();
+    } else {
+      await db.prepare('UPDATE users SET name=?,email=? WHERE id=?').bind(name,email,u.id).run();
+    }
     const users=await adminUsersList(db);
-    const updatedUser=users.find((item:any)=>item.id===u.id)||{id:u.id,name,email,role:u.role,active:!!u.active,createdAt:u.createdAt};
+    const updatedUser=users.find((item:any)=>item.id===u.id)||{id:u.id,name,email,document:nextDoc??u.document??'',role:u.role,active:!!u.active,accountStatus:'activo',createdAt:u.createdAt};
     return response({user:updatedUser,users});
   }
   if(req.method==='POST'&&(url.pathname==='/api/me/password'||url.pathname==='/api/profile/password')){const b=await body(req),current=typeof b.currentPassword==='string'?b.currentPassword:'',next=typeof b.newPassword==='string'?b.newPassword:'';if(!isValidNewPassword(next))return fail(PASSWORD_POLICY_ERROR);const row=await db.prepare('SELECT password_hash,password_salt,password_iterations FROM users WHERE id=? AND active=1').bind(u.id).first<any>();if(!row||!await verifyPassword(current,row))return fail('contraseña actual inválida',401);const ph=await passwordHash(next);const raw=getSessionToken(req),sessionHash=await digest(raw);await db.batch([db.prepare('UPDATE users SET password_hash=?,password_salt=?,password_iterations=? WHERE id=?').bind(ph.hash,ph.salt,ph.iterations,u.id),db.prepare('DELETE FROM sessions WHERE user_id=? AND id_hash<>?').bind(u.id,sessionHash),db.prepare('DELETE FROM password_reset_tokens WHERE user_id=?').bind(u.id)]);return response({ok:true,otherSessionsRevoked:true});}
@@ -333,7 +359,7 @@ async function app(req:Request,env:Env,ctx?:ExecutionContextLike):Promise<Respon
     const existing=await db.prepare('SELECT id FROM users WHERE id=?').bind(uid).first();
     if(!existing) return fail('usuario no encontrado',404);
     if(typeof b.active==='boolean'){
-      await db.prepare('UPDATE users SET active=? WHERE id=?').bind(b.active?1:0,uid).run();
+      await db.prepare('UPDATE users SET active=?,account_status=? WHERE id=?').bind(b.active?1:0,b.active?'activo':'suspendido',uid).run();
       if(!b.active) await db.prepare('DELETE FROM sessions WHERE user_id=?').bind(uid).run();
     }
     if(b.role==='admin'||b.role==='customer'){
