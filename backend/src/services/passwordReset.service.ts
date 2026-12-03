@@ -695,8 +695,3 @@ export async function resendEmailVerificationCode(
     envio.motivo === 'missing_config' ? 503 : 502,
   );
 }
-```[cite: 1]
-
-3. Guarda el archivo (`Ctrl + S`).
-
-Avísame cuando tengas listo este paso y pasamos al **Paso 3** (`backend/src/app.ts`)[cite: 1].
