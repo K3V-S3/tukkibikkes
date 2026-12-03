@@ -748,16 +748,18 @@ export default function App() {
         }),
       })
       const data = await response.json().catch(() => null)
-      if (response.ok) {
+      if (response.ok && data?.emailSent === true) {
         setApiError(null)
         return {
           ok: true,
-          emailSent: data?.emailSent === true,
+          emailSent: true,
         }
       }
       return {
         ok: false,
-        error: data?.error || "No se pudo crear la cuenta.",
+        error:
+          data?.error ||
+          "No pudimos enviar el código de verificación a tu correo. Inténtalo de nuevo.",
         status: response.status,
       }
     } catch {
@@ -797,13 +799,18 @@ export default function App() {
         body: JSON.stringify({ email: email.trim().toLowerCase() }),
       })
       const data = await res.json().catch(() => null)
-      if (res.ok) {
+      if (res.ok && data?.emailSent === true) {
         return {
           ok: true,
-          emailSent: data?.emailSent === true,
+          emailSent: true,
         }
       }
-      return { ok: false, error: data?.error || "No se pudo reenviar el código." }
+      return {
+        ok: false,
+        error:
+          data?.error ||
+          "No pudimos reenviar el código de verificación a tu correo.",
+      }
     } catch {
       return { ok: false, error: "Error de conexión al reenviar el código." }
     }
