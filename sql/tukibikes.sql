@@ -278,10 +278,5 @@ INSERT INTO marca (id_marca,nombre_marca) VALUES
   ('mar_castelli','Castelli'),
   ('mar_shimano','Shimano')
 ON DUPLICATE KEY UPDATE nombre_marca=VALUES(nombre_marca);
-
--- El backend inserta el catalogo de 13 productos y las cuentas de prueba
--- automaticamente si las tablas estan vacias.
--- Administrador inicial:
--- Correo: admints@tukibikes.com
 -- Contrasena: Tuk1B1k3S4DM1n!
 -- Cuentas de prueba: contrasena BikeStore2026!
