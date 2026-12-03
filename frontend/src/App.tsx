@@ -81,13 +81,11 @@ export interface RegisterResult {
   error?: string
   status?: number
   emailSent?: boolean
-  verificationCode?: string
 }
 
 export interface PasswordResetRequestResult {
   ok: boolean
   emailSent?: boolean
-  verificationCode?: string
   message?: string
   error?: string
 }
@@ -755,10 +753,6 @@ export default function App() {
         return {
           ok: true,
           emailSent: data?.emailSent === true,
-          verificationCode:
-            typeof data?.verificationCode === "string"
-              ? data.verificationCode
-              : undefined,
         }
       }
       return {
@@ -807,10 +801,6 @@ export default function App() {
         return {
           ok: true,
           emailSent: data?.emailSent === true,
-          verificationCode:
-            typeof data?.verificationCode === "string"
-              ? data.verificationCode
-              : undefined,
         }
       }
       return { ok: false, error: data?.error || "No se pudo reenviar el código." }
@@ -836,10 +826,6 @@ export default function App() {
           ok: true,
           emailSent: data.emailSent === true,
           message: data.message,
-          verificationCode:
-            typeof data.verificationCode === "string"
-              ? data.verificationCode
-              : undefined,
         }
       }
       return {
