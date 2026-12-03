@@ -418,15 +418,23 @@ function sanitizeAdditionalImageUrls(
   return { ok: true, urls: cleaned };
 }
 
+function hasEmailProviderConfigured(): boolean {
+  return Boolean(process.env.BREVO_API_KEY?.trim() || process.env.RESEND_API_KEY?.trim());
+}
+
+type EmailSendResult =
+  | { ok: true }
+  | { ok: false; reason: 'missing_config' | 'provider_error' };
+
 async function sendEmailWithCode(
   email: string,
   code: string,
   purpose: 'reset' | 'verify',
-): Promise<boolean> {
+): Promise<EmailSendResult> {
   const isReset = purpose === 'reset';
   const subject = isReset
-    ? `Código de recuperación ${code} — Bike Store`
-    : `Verifica tu correo ${code} — Bike Store`;
+    ? 'Código de recuperación — Bike Store · TUKI BIKES'
+    : 'Verifica tu correo — Bike Store · TUKI BIKES';
   const heading = isReset ? 'Recuperación de contraseña' : 'Verificación de correo';
   const bodyCopy = isReset
     ? 'Usa el siguiente código de 6 dígitos para crear tu nueva contraseña (vigencia: 30 minutos):'
@@ -445,7 +453,8 @@ async function sendEmailWithCode(
   `;
 
   const brevoKey = process.env.BREVO_API_KEY?.trim();
-  const brevoSender = process.env.BREVO_SENDER_EMAIL?.trim() || 'no-reply@bikestore.co';
+  const brevoSender = process.env.BREVO_SENDER_EMAIL?.trim() || 'kevinse24@gmail.com';
+  const brevoSenderName = process.env.BREVO_SENDER_NAME?.trim() || 'Bike Store · TUKI BIKES';
   if (brevoKey) {
     try {
       const brevoRes = await fetch('https://api.brevo.com/v3/smtp/email', {
@@ -456,40 +465,49 @@ async function sendEmailWithCode(
           Accept: 'application/json',
         },
         body: JSON.stringify({
-          sender: { name: 'Bike Store · TUKI BIKES', email: brevoSender },
+          sender: { name: brevoSenderName, email: brevoSender },
           to: [{ email }],
-          templateId: 2,
-          params: { code },
+          subject,
+          textContent,
+          htmlContent,
         }),
       });
-      if (brevoRes.ok) return true;
-    } catch {
-      // Fallback to Resend
+      if (brevoRes.ok) return { ok: true };
+      const errDetail = await brevoRes.text().catch(() => '');
+      console.error(`[Brevo] Error al enviar correo (${brevoRes.status}): ${errDetail.slice(0, 240)}`);
+    } catch (err) {
+      console.error('[Brevo] Error de red al conectar con Brevo API:', err instanceof Error ? err.message : 'unknown');
     }
   }
 
   const apiKey = process.env.RESEND_API_KEY?.trim();
-  if (!apiKey) return false;
-  const fromAddress = process.env.RESEND_FROM?.trim() || 'Bike Store <onboarding@resend.dev>';
-  try {
-    const response = await fetch('https://api.resend.com/emails', {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${apiKey}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        from: fromAddress,
-        to: [email],
-        subject,
-        text: textContent,
-        html: htmlContent,
-      }),
-    });
-    return response.ok;
-  } catch {
-    return false;
+  if (apiKey) {
+    const fromAddress = process.env.RESEND_FROM?.trim() || 'Bike Store <onboarding@resend.dev>';
+    try {
+      const response = await fetch('https://api.resend.com/emails', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${apiKey}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          from: fromAddress,
+          to: [email],
+          subject,
+          text: textContent,
+          html: htmlContent,
+        }),
+      });
+      if (response.ok) return { ok: true };
+    } catch {
+      return { ok: false, reason: 'provider_error' };
+    }
   }
+
+  return {
+    ok: false,
+    reason: brevoKey || apiKey ? 'provider_error' : 'missing_config',
+  };
 }
 
 async function startServer() {
@@ -637,6 +655,13 @@ async function startServer() {
       }
     }
 
+    if (!hasEmailProviderConfigured()) {
+      return sendJson(res, 503, {
+        error:
+          'El servicio de correo (Brevo) no está configurado en el servidor. Configura BREVO_API_KEY y BREVO_SENDER_EMAIL.',
+      });
+    }
+
     const { hash, salt } = hashPassword(password);
     const newUser: User = {
       id: `usr_${Date.now()}`,
@@ -651,23 +676,32 @@ async function startServer() {
       totalSpent: 0,
     };
     accountsByEmail.set(email, { user: newUser, passwordHash: hash, passwordSalt: salt });
-    saveAccountsToDisk();
 
     const code = String(crypto.randomInt(100000, 1000000));
     emailVerifyTokensByEmail.set(email, {
       codeHash: sha256Hex(code),
       expiresAt: Date.now() + VERIFY_TTL_MS,
     });
+    const emailResult = await sendEmailWithCode(email, code, 'verify');
+    if (!emailResult.ok) {
+      accountsByEmail.delete(email);
+      emailVerifyTokensByEmail.delete(email);
+      return sendJson(res, emailResult.reason === 'missing_config' ? 503 : 502, {
+        error:
+          emailResult.reason === 'missing_config'
+            ? 'El servicio de correo (Brevo) no está configurado en el servidor.'
+            : 'No se pudo enviar el código de verificación con Brevo. Verifica tu BREVO_API_KEY y que el remitente esté verificado.',
+      });
+    }
+    saveAccountsToDisk();
     saveSessionsToDisk();
-    const emailSent = await sendEmailWithCode(email, code, 'verify');
 
     return sendJson(res, 201, {
       ok: true,
       requiresVerification: true,
       email,
-      emailSent,
-      ...(emailSent ? {} : { verificationCode: code }),
-      message: 'Cuenta creada. Verifica tu correo electrónico con el código enviado antes de iniciar sesión.',
+      emailSent: true,
+      message: 'Cuenta creada. Revisa tu correo electrónico e ingresa el código de verificación enviado.',
     });
   });
 
@@ -708,6 +742,13 @@ async function startServer() {
       return sendJson(res, 429, { error: 'Demasiados intentos. Espera unos minutos antes de reenviar.' });
     }
 
+    if (!hasEmailProviderConfigured()) {
+      return sendJson(res, 503, {
+        error:
+          'El servicio de correo (Brevo) no está configurado en el servidor. Configura BREVO_API_KEY y BREVO_SENDER_EMAIL.',
+      });
+    }
+
     const account = accountsByEmail.get(email);
     if (!account || account.user.accountStatus !== 'pending') {
       return sendJson(res, 200, {
@@ -722,14 +763,20 @@ async function startServer() {
       codeHash: sha256Hex(code),
       expiresAt: Date.now() + VERIFY_TTL_MS,
     });
+    const emailResult = await sendEmailWithCode(email, code, 'verify');
+    if (!emailResult.ok) {
+      emailVerifyTokensByEmail.delete(email);
+      return sendJson(res, emailResult.reason === 'missing_config' ? 503 : 502, {
+        error:
+          'No se pudo enviar el código de verificación con Brevo. Verifica tu BREVO_API_KEY y el remitente configurado.',
+      });
+    }
     saveSessionsToDisk();
-    const emailSent = await sendEmailWithCode(email, code, 'verify');
 
     return sendJson(res, 200, {
       ok: true,
-      emailSent,
-      ...(emailSent ? {} : { verificationCode: code }),
-      message: 'Nuevo código de verificación generado.',
+      emailSent: true,
+      message: 'Nuevo código de verificación enviado a tu correo.',
     });
   });
 
@@ -951,8 +998,15 @@ async function startServer() {
       });
     }
 
+    if (!hasEmailProviderConfigured()) {
+      return sendJson(res, 503, {
+        error:
+          'El servicio de correo (Brevo) no está configurado en el servidor. Configura BREVO_API_KEY y BREVO_SENDER_EMAIL.',
+      });
+    }
+
     const publicMessage =
-      'Si la cuenta existe, enviaremos instrucciones con un código de verificación válido por 30 minutos.';
+      'Si la cuenta existe, enviaremos instrucciones con un código de verificación válido por 30 minutos a tu correo.';
 
     const account = accountsByEmail.get(email);
     if (!account || !account.user.active || account.user.accountStatus === 'inactive') {
@@ -969,13 +1023,20 @@ async function startServer() {
       codeHash: sha256Hex(code),
       expiresAt: Date.now() + RESET_TTL_MS,
     });
+
+    const emailResult = await sendEmailWithCode(email, code, 'reset');
+    if (!emailResult.ok) {
+      resetTokensByEmail.delete(email);
+      return sendJson(res, emailResult.reason === 'missing_config' ? 503 : 502, {
+        error:
+          'No se pudo enviar el correo de recuperación con Brevo. Verifica tu BREVO_API_KEY y que el remitente esté verificado en Brevo.',
+      });
+    }
     saveSessionsToDisk();
 
-    const emailSent = await sendEmailWithCode(email, code, 'reset');
     return sendJson(res, 200, {
       ok: true,
-      emailSent,
-      ...(emailSent ? {} : { verificationCode: code }),
+      emailSent: true,
       message: publicMessage,
     });
   });
@@ -1273,7 +1334,6 @@ async function startServer() {
       if (!match) return p;
       return { ...p, sold: p.sold + match.quantity };
     });
-
     storeOrders = storeOrders.map((o) => (o.id === orderId ? updatedOrder : o));
     saveStoreToDisk();
 
@@ -1340,6 +1400,7 @@ async function startServer() {
     if (!status || !['pending', 'confirmed', 'shipped', 'delivered', 'cancelled'].includes(status)) {
       return sendJson(res, 400, { error: 'Estado inválido' });
     }
+
     const existing = storeOrders.find((o) => o.id === orderId);
     if (!existing) return sendJson(res, 404, { error: 'Pedido no encontrado' });
 
@@ -1368,6 +1429,7 @@ async function startServer() {
         : o,
     );
     saveStoreToDisk();
+
     return sendJson(res, 200, {
       ok: true,
       products: getSyncedProducts(),
@@ -1667,7 +1729,6 @@ async function startServer() {
     const name = typeof body.name === 'string' ? body.name.trim() : '';
     const email = typeof body.email === 'string' ? body.email.trim().toLowerCase() : '';
     const message = typeof body.message === 'string' ? body.message.trim() : '';
-
     if (name.length < 2) {
       return sendJson(res, 400, { error: 'Ingresa tu nombre (mínimo 2 caracteres)' });
     }
@@ -1687,7 +1748,6 @@ async function startServer() {
     };
     storeContacts = [msg, ...storeContacts].slice(0, 200);
     saveStoreToDisk();
-
     return sendJson(res, 201, {
       ok: true,
       message: 'Mensaje enviado correctamente',
