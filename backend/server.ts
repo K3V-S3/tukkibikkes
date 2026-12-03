@@ -1791,3 +1791,6 @@ void startServer().catch((error: unknown) => {
   console.error('Comprueba que MySQL esté encendido, que hayas ejecutado TUKI_BIKES_MYSQL_ES.sql y que backend/.env tenga DB_HOST, DB_USER, DB_PASSWORD y DB_NAME correctos.');
   process.exitCode = 1;
 });
+```[cite: 10]
+
+Guárdalo y avísame cuando estés listo para pasar al **Paso 3 (`backend/src/services/passwordReset.service.ts`)**[cite: 10].
