@@ -393,6 +393,3 @@ export async function confirmPasswordReset(
     { 'set-cookie': passwordCookieExpired() },
   );
 }
-```[cite: 10]
-
-Guarda el archivo y avísame cuando esté listo para pasarte el **Paso 4 (`backend/src/app.ts`)**[cite: 10].
