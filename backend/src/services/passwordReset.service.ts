@@ -19,6 +19,7 @@ export interface PasswordResetEnv {
   RESEND_FROM?: string;
   BREVO_API_KEY?: string;
   BREVO_SENDER_EMAIL?: string;
+  BREVO_SENDER_NAME?: string;
 }
 
 export interface PasswordResetContext {
@@ -141,18 +142,23 @@ function buildEmailHtml(code: string) {
   `;
 }
 
+type DeliveryResult =
+  | { ok: true }
+  | { ok: false; reason: 'missing_config' | 'provider_error' };
+
 async function deliverVerificationCodeEmail(
   env: PasswordResetEnv,
   email: string,
   code: string,
   fetcher: typeof fetch,
-): Promise<boolean> {
-  const subject = `Código de verificación ${code} — TUKI BIKES`;
+): Promise<DeliveryResult> {
+  const subject = 'Código de verificación — TUKI BIKES';
   const textContent = `Hola,\n\nTu código de verificación para restablecer tu contraseña en TUKI BIKES es:\n\n${code}\n\nEste código vence en 15 minutos. Si no solicitaste este cambio, puedes ignorar este correo.`;
   const htmlContent = buildEmailHtml(code);
 
   const brevoKey = env.BREVO_API_KEY?.trim();
   const brevoSender = env.BREVO_SENDER_EMAIL?.trim() || 'kevinse24@gmail.com';
+  const brevoSenderName = env.BREVO_SENDER_NAME?.trim() || 'TUKI BIKES';
   if (brevoKey) {
     try {
       const brevoRes = await fetcher('https://api.brevo.com/v3/smtp/email', {
@@ -163,15 +169,18 @@ async function deliverVerificationCodeEmail(
           accept: 'application/json',
         },
         body: JSON.stringify({
-          sender: { name: 'TUKI BIKES', email: brevoSender },
+          sender: { name: brevoSenderName, email: brevoSender },
           to: [{ email }],
-          templateId: 2,
-          params: { code },
+          subject,
+          textContent,
+          htmlContent,
         }),
       });
-      if (brevoRes.ok) return true;
-    } catch {
-      // Fallback to Resend if configured
+      if (brevoRes.ok) return { ok: true };
+      const errDetail = await brevoRes.text().catch(() => '');
+      console.error(`[Brevo] Error al enviar correo (${brevoRes.status}): ${errDetail.slice(0, 240)}`);
+    } catch (err) {
+      console.error('[Brevo] Error de red:', err instanceof Error ? err.message : 'unknown');
     }
   }
 
@@ -194,13 +203,16 @@ async function deliverVerificationCodeEmail(
           html: htmlContent,
         }),
       });
-      if (result.ok) return true;
+      if (result.ok) return { ok: true };
     } catch {
-      return false;
+      return { ok: false, reason: 'provider_error' };
     }
   }
 
-  return false;
+  return {
+    ok: false,
+    reason: brevoKey || resendKey ? 'provider_error' : 'missing_config',
+  };
 }
 
 export async function requestPasswordReset(
@@ -231,6 +243,13 @@ export async function requestPasswordReset(
     return json(GENERIC_REQUEST);
   }
 
+  if (!env.BREVO_API_KEY?.trim() && !env.RESEND_API_KEY?.trim()) {
+    return fail(
+      'El servicio de correo (Brevo) no está configurado en el servidor. Configura BREVO_API_KEY y BREVO_SENDER_EMAIL.',
+      503,
+    );
+  }
+
   const user = await db
     .prepare('SELECT id,email FROM users WHERE lower(email)=lower(?) AND active=1')
     .bind(email)
@@ -256,14 +275,14 @@ export async function requestPasswordReset(
     .bind(tokenHash, user.id, expiresAt, createdAt)
     .run();
 
-  let emailSent = false;
+  let delivery: DeliveryResult = { ok: false, reason: 'provider_error' };
   try {
-    emailSent = await deliverVerificationCodeEmail(env, user.email, code, fetcher);
+    delivery = await deliverVerificationCodeEmail(env, user.email, code, fetcher);
   } catch {
-    emailSent = false;
+    delivery = { ok: false, reason: 'provider_error' };
   }
 
-  if (emailSent) {
+  if (delivery.ok) {
     return json({
       ok: true,
       emailSent: true,
@@ -271,12 +290,17 @@ export async function requestPasswordReset(
     });
   }
 
-  return json({
-    ok: true,
-    emailSent: false,
-    verificationCode: code,
-    message: 'Código de verificación generado.',
-  });
+  await db
+    .prepare('DELETE FROM password_reset_tokens WHERE token_hash=?')
+    .bind(tokenHash)
+    .run();
+
+  return fail(
+    delivery.reason === 'missing_config'
+      ? 'El servicio de correo (Brevo) no está configurado en el servidor.'
+      : 'No se pudo enviar el correo de recuperación con Brevo. Verifica tu BREVO_API_KEY y el remitente verificado.',
+    delivery.reason === 'missing_config' ? 503 : 502,
+  );
 }
 
 export async function confirmPasswordReset(
@@ -369,3 +393,6 @@ export async function confirmPasswordReset(
     { 'set-cookie': passwordCookieExpired() },
   );
 }
+```[cite: 10]
+
+Guarda el archivo y avísame cuando esté listo para pasarte el **Paso 4 (`backend/src/app.ts`)**[cite: 10].
