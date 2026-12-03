@@ -13,7 +13,6 @@ export default function ForgotPasswordView({ actions }: Props) {
   const [email, setEmail] = useState('');
   const [step, setStep] = useState<'request' | 'verify' | 'done'>('request');
   const [code, setCode] = useState('');
-  const [previewCode, setPreviewCode] = useState<string | undefined>(undefined);
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [statusMessage, setStatusMessage] = useState('');
@@ -44,10 +43,9 @@ export default function ForgotPasswordView({ actions }: Props) {
       return;
     }
 
-    setPreviewCode(result.verificationCode);
     setStatusMessage(
       result.message ||
-        'Si la cuenta existe, enviaremos instrucciones con un código de verificación a tu correo.',
+        'Si la cuenta existe, enviamos un código de verificación a tu correo electrónico.',
     );
     setStep('verify');
   };
@@ -119,20 +117,9 @@ export default function ForgotPasswordView({ actions }: Props) {
             <h1 className="font-['Barlow_Condensed',sans-serif] font-black text-3xl uppercase text-[var(--text-primary)] mb-2">
               Verifica tu código
             </h1>
-            <p className="text-[var(--text-secondary)] text-sm mb-4">
-              {statusMessage} Este código vence en 30 minutos.
+            <p className="text-[var(--text-secondary)] text-sm mb-6">
+              {statusMessage} Revisa tu bandeja de entrada o carpeta de spam. Este código vence en 30 minutos.
             </p>
-
-            {previewCode && (
-              <div className="mb-4 p-3 bg-[var(--surface-subtle)] border border-[var(--border-color)] rounded-xl">
-                <p className="text-xs text-[var(--text-secondary)]">
-                  Código temporal generado:{' '}
-                  <span className="tabular-nums font-bold text-[var(--brand-text)] tracking-widest">
-                    {previewCode}
-                  </span>
-                </p>
-              </div>
-            )}
 
             <form onSubmit={handleResetSubmit} className="space-y-4">
               <div>
