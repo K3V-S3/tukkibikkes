@@ -26,7 +26,6 @@ export default function RegisterView({ actions }: Props) {
   const [verificationStep, setVerificationStep] = useState(false);
   const [registeredEmail, setRegisteredEmail] = useState('');
   const [verificationCodeInput, setVerificationCodeInput] = useState('');
-  const [previewCode, setPreviewCode] = useState<string | undefined>(undefined);
   const [infoMsg, setInfoMsg] = useState('');
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -75,12 +74,9 @@ export default function RegisterView({ actions }: Props) {
 
     if (result.ok) {
       setRegisteredEmail(cleanEmail);
-      setPreviewCode(result.verificationCode);
       setVerificationStep(true);
       setInfoMsg(
-        result.emailSent
-          ? `Enviamos un código de verificación a ${cleanEmail}. El código vence en 30 minutos.`
-          : `Cuenta creada en estado pendiente. Ingresa el código de verificación para activarla (vence en 30 minutos).`,
+        `Enviamos un código de verificación a ${cleanEmail}. Revisa tu bandeja de entrada o carpeta de spam (vence en 30 minutos).`,
       );
       return;
     }
@@ -115,8 +111,9 @@ export default function RegisterView({ actions }: Props) {
     setInfoMsg('');
     const result = await resendVerification(registeredEmail);
     if (result.ok) {
-      setPreviewCode(result.verificationCode);
-      setInfoMsg('Generamos un nuevo código de verificación válido por 30 minutos.');
+      setInfoMsg(
+        `Enviamos un nuevo código de verificación a ${registeredEmail}. Revisa tu correo (válido por 30 minutos).`,
+      );
     } else {
       setError(result.error || 'No pudimos reenviar el código.');
     }
@@ -159,17 +156,6 @@ export default function RegisterView({ actions }: Props) {
             <p className="text-[var(--text-secondary)] text-sm mb-4">
               {infoMsg}
             </p>
-
-            {previewCode && (
-              <div className="mb-4 p-3 bg-[var(--surface-subtle)] border border-[var(--border-color)] rounded-xl">
-                <p className="text-xs text-[var(--text-secondary)]">
-                  Código de verificación de prueba:{' '}
-                  <span className="tabular-nums font-bold text-[var(--brand-text)] tracking-widest">
-                    {previewCode}
-                  </span>
-                </p>
-              </div>
-            )}
 
             <form onSubmit={handleVerifySubmit} className="space-y-4">
               <div>
