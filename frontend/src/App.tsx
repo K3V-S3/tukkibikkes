@@ -236,6 +236,12 @@ function isAdminUser(user: User | null | undefined): boolean {
   return String(user?.role || "").trim().toLowerCase() === "admin"
 }
 
+function normalizeProductsList(rawList: unknown): Product[] {
+  if (!Array.isArray(rawList) || rawList.length === 0) return []
+  const today = new Date().toISOString().slice(0, 10)
+  return rawList.map((item) => resolveProductPricing(item as Product, today))
+}
+
 function mergeProductPatch(base: Product, patch: Partial<Product>): Product {
   const next: Product = {
     ...base,
@@ -251,7 +257,7 @@ function mergeProductPatch(base: Product, patch: Partial<Product>): Product {
       next.originalPrice = undefined
     }
   }
-  return next
+  return resolveProductPricing(next)
 }
 
 const VIEW_ORDER: Record<View, number> = {
@@ -334,6 +340,11 @@ export default function App() {
   const history = useRef<{ view: View; productId: string | null }[]>([])
   const realtimeChannelRef = useRef<BroadcastChannel | null>(null)
   const syncInFlightRef = useRef(false)
+  const mutationLockUntilRef = useRef<number>(0)
+
+  const markRecentMutation = useCallback((ms = 4000) => {
+    mutationLockUntilRef.current = Date.now() + ms
+  }, [])
 
   const notifyRealtimeChange = useCallback((topic = "all") => {
     try {
@@ -414,41 +425,23 @@ export default function App() {
 
   const syncRealtimeState = useCallback(async () => {
     if (syncInFlightRef.current) return
+    if (Date.now() < mutationLockUntilRef.current) return
     syncInFlightRef.current = true
     try {
       purgeLegacyLocalAccounts()
-      const isAdminSession = isAdminUser(currentUserRef.current)
 
-      const [bootstrapRes, adminUsersRes, adminOrdersRes] = await Promise.all([
-        fetch("/api/bootstrap", {
-          method: "GET",
-          credentials: "same-origin",
-          cache: "no-store",
-          headers: buildAuthHeaders({ Accept: "application/json" }),
-        }).catch(() => null),
-        isAdminSession
-          ? fetch("/api/admin/users", {
-              method: "GET",
-              credentials: "same-origin",
-              cache: "no-store",
-              headers: buildAuthHeaders({ Accept: "application/json" }),
-            }).catch(() => null)
-          : Promise.resolve(null),
-        isAdminSession
-          ? fetch("/api/admin/orders", {
-              method: "GET",
-              credentials: "same-origin",
-              cache: "no-store",
-              headers: buildAuthHeaders({ Accept: "application/json" }),
-            }).catch(() => null)
-          : Promise.resolve(null),
-      ])
+      const bootstrapRes = await fetch("/api/bootstrap", {
+        method: "GET",
+        credentials: "same-origin",
+        cache: "no-store",
+        headers: buildAuthHeaders({ Accept: "application/json" }),
+      }).catch(() => null)
 
       if (bootstrapRes && bootstrapRes.ok) {
         const data = await bootstrapRes.json().catch(() => null)
-        if (data) {
-          if (Array.isArray(data.products) && data.products.length > 0) {
-            const nextProducts: Product[] = data.products
+        if (data && Date.now() >= mutationLockUntilRef.current) {
+          const nextProducts = normalizeProductsList(data.products)
+          if (nextProducts.length > 0) {
             setProducts(nextProducts)
             if (cartRef.current.length > 0) {
               const { cart: reconciled, alerts } = reconcileCartWithAlerts(
@@ -489,20 +482,6 @@ export default function App() {
           }
         }
       }
-
-      if (adminUsersRes && adminUsersRes.ok) {
-        const uData = await adminUsersRes.json().catch(() => null)
-        if (uData && Array.isArray(uData.users)) {
-          setUsers(uData.users.map((u: unknown) => normalizeUser(u)))
-        }
-      }
-
-      if (adminOrdersRes && adminOrdersRes.ok) {
-        const oData = await adminOrdersRes.json().catch(() => null)
-        if (oData && Array.isArray(oData.orders)) {
-          setOrders(oData.orders)
-        }
-      }
     } finally {
       syncInFlightRef.current = false
     }
@@ -522,10 +501,9 @@ export default function App() {
       if (bootstrapRes && bootstrapRes.ok) {
         const data = await bootstrapRes.json().catch(() => null)
         if (data) {
+          const parsedProducts = normalizeProductsList(data.products)
           const nextProducts =
-            Array.isArray(data.products) && data.products.length > 0
-              ? data.products
-              : initialProducts
+            parsedProducts.length > 0 ? parsedProducts : initialProducts
           setProducts(nextProducts)
           if (Array.isArray(data.users) && data.users.length > 0) {
             setUsers(data.users.map((u: unknown) => normalizeUser(u)))
@@ -637,10 +615,10 @@ export default function App() {
     }
 
     const interval = window.setInterval(() => {
-      if (document.visibilityState === "visible") {
+      if (document.visibilityState === "visible" && Date.now() >= mutationLockUntilRef.current) {
         void syncRealtimeState()
       }
-    }, 3000)
+    }, 15000)
 
     window.addEventListener("storage", onStorage)
     window.addEventListener("focus", onFocusOrVisible)
@@ -704,9 +682,8 @@ export default function App() {
     if (nextView !== "checkout") {
       setPendingPayOrderId(null)
     }
-    if (nextView.startsWith("admin-")) {
+    if (nextView === "admin-users") {
       void refreshAdminUsers()
-      void syncRealtimeState()
     }
     if (nextView === "product-detail" && productId) {
       history.current.push({ view, productId: selectedProductId })
@@ -1085,6 +1062,7 @@ export default function App() {
     })
 
     try {
+      markRecentMutation(5000)
       const res = await fetch("/api/orders", {
         method: "POST",
         credentials: "same-origin",
@@ -1104,8 +1082,9 @@ export default function App() {
           createdOrder,
           ...prev.filter((o) => o.id !== createdOrder.id),
         ])
-        if (Array.isArray(data.products) && data.products.length > 0) {
-          setProducts(data.products)
+        const parsedProducts = normalizeProductsList(data.products)
+        if (parsedProducts.length > 0) {
+          setProducts(parsedProducts)
         }
         if (Array.isArray(data.users) && data.users.length > 0) {
           setUsers(data.users.map((u: unknown) => normalizeUser(u)))
@@ -1139,6 +1118,7 @@ export default function App() {
     simulatedResult: "approved" | "declined" = "approved",
   ): Promise<OrderActionResult> => {
     try {
+      markRecentMutation(5000)
       const res = await fetch(`/api/orders/${encodeURIComponent(orderId)}/pay`, {
         method: "POST",
         credentials: "same-origin",
@@ -1148,7 +1128,8 @@ export default function App() {
       const data = await res.json().catch(() => null)
       if (res.ok && data?.order) {
         if (Array.isArray(data.orders)) setOrders(data.orders)
-        if (Array.isArray(data.products)) setProducts(data.products)
+        const parsedProducts = normalizeProductsList(data.products)
+        if (parsedProducts.length > 0) setProducts(parsedProducts)
         setPendingPayOrderId(null)
         setLastOrderId(data.order.id)
         notifyRealtimeChange("orders")
@@ -1162,6 +1143,7 @@ export default function App() {
 
   const cancelPendingOrder = async (orderId: string): Promise<ActionResult> => {
     try {
+      markRecentMutation(5000)
       const res = await fetch(`/api/orders/${encodeURIComponent(orderId)}/cancel`, {
         method: "POST",
         credentials: "same-origin",
@@ -1170,7 +1152,8 @@ export default function App() {
       const data = await res.json().catch(() => null)
       if (res.ok) {
         if (Array.isArray(data?.orders)) setOrders(data.orders)
-        if (Array.isArray(data?.products)) setProducts(data.products)
+        const parsedProducts = normalizeProductsList(data?.products)
+        if (parsedProducts.length > 0) setProducts(parsedProducts)
         notifyRealtimeChange("orders")
         return { ok: true, message: "Pedido cancelado correctamente." }
       }
@@ -1185,6 +1168,7 @@ export default function App() {
     status: OrderStatus,
   ): Promise<ActionResult> => {
     try {
+      markRecentMutation(5000)
       const res = await fetch(`/api/admin/orders/${encodeURIComponent(orderId)}`, {
         method: "PATCH",
         credentials: "same-origin",
@@ -1194,7 +1178,8 @@ export default function App() {
       const data = await res.json().catch(() => null)
       if (res.ok && data) {
         if (Array.isArray(data.orders)) setOrders(data.orders)
-        if (Array.isArray(data.products)) setProducts(data.products)
+        const parsedProducts = normalizeProductsList(data.products)
+        if (parsedProducts.length > 0) setProducts(parsedProducts)
         if (Array.isArray(data.users)) {
           setUsers(data.users.map((u: unknown) => normalizeUser(u)))
         }
@@ -1211,6 +1196,7 @@ export default function App() {
     product: Omit<Product, "id" | "sold" | "rating" | "reviews">,
   ): Promise<ActionResult> => {
     try {
+      markRecentMutation(5000)
       const res = await fetch("/api/admin/products", {
         method: "POST",
         credentials: "same-origin",
@@ -1219,7 +1205,8 @@ export default function App() {
       })
       const data = await res.json().catch(() => null)
       if (res.ok && data) {
-        if (Array.isArray(data.products)) setProducts(data.products)
+        const parsedProducts = normalizeProductsList(data.products)
+        if (parsedProducts.length > 0) setProducts(parsedProducts)
         notifyRealtimeChange("products")
         return { ok: true, message: "Producto registrado correctamente." }
       }
@@ -1234,6 +1221,7 @@ export default function App() {
     updates: Partial<Product> & { strictActiveTarget?: boolean },
   ): Promise<ActionResult> => {
     try {
+      markRecentMutation(5000)
       const res = await fetch(`/api/admin/products/${encodeURIComponent(id)}`, {
         method: "PATCH",
         credentials: "same-origin",
@@ -1242,9 +1230,10 @@ export default function App() {
       })
       const data = await res.json().catch(() => null)
       if (res.ok && data) {
-        if (Array.isArray(data.products)) {
+        const parsedProducts = normalizeProductsList(data.products)
+        if (parsedProducts.length > 0) {
           setProducts(
-            data.products.map((p: Product) =>
+            parsedProducts.map((p: Product) =>
               p.id === id ? mergeProductPatch(p, updates) : p,
             ),
           )
@@ -1274,6 +1263,7 @@ export default function App() {
     updates: Partial<User>,
   ): Promise<ActionResult> => {
     try {
+      markRecentMutation(5000)
       const res = await fetch(`/api/admin/users/${encodeURIComponent(id)}`, {
         method: "PATCH",
         credentials: "same-origin",
@@ -1300,6 +1290,7 @@ export default function App() {
     review: Omit<ProductReview, "id" | "createdAt">,
   ) => {
     try {
+      markRecentMutation(5000)
       const res = await fetch(
         `/api/products/${encodeURIComponent(review.productId)}/reviews`,
         {
@@ -1316,7 +1307,8 @@ export default function App() {
       const data = await res.json().catch(() => null)
       if (res.ok && data) {
         if (Array.isArray(data.reviews)) setProductReviews(data.reviews)
-        if (Array.isArray(data.products)) setProducts(data.products)
+        const parsedProducts = normalizeProductsList(data.products)
+        if (parsedProducts.length > 0) setProducts(parsedProducts)
         notifyRealtimeChange("reviews")
         return true
       }
@@ -1337,6 +1329,7 @@ export default function App() {
       return { ok: false, error: EMAIL_FORMAT_ERROR }
     }
     try {
+      markRecentMutation(5000)
       const res = await fetch("/api/profile", {
         method: "PATCH",
         credentials: "same-origin",
