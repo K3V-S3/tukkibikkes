@@ -1,8 +1,8 @@
 import { useState } from 'react';
-import { AnimatePresence, motion } from 'framer-motion';
 import type { AppState, AppActions } from '../App';
 import { formatCOP } from '../utils/currency';
-import { resolveProductPricing } from '../utils/promotions';
+import { DEFAULT_PRODUCT_IMAGE } from '../utils/catalogImages';
+import { isPromotionActive, resolveProductPricing } from '../utils/promotions';
 
 interface Props {
   state: AppState;
@@ -10,280 +10,288 @@ interface Props {
 }
 
 export default function CartView({ state, actions }: Props) {
-  const { cart, cartAlerts, products } = state;
-  const { navigate, removeFromCart, updateCartQuantity, dismissCartAlerts } = actions;
-  const [itemError, setItemError] = useState<{ id: string; text: string } | null>(null);
+  const { cart, products, currentUser } = state;
+  const { navigate, updateCartQuantity, removeFromCart, clearCart } = actions;
+  const [actionError, setActionError] = useState('');
+  const [busyId, setBusyId] = useState<string | null>(null);
 
-  const enrichedCart = cart.map((item) => {
-    const live = products.find((p) => p.id === item.product.id) || item.product;
-    const resolved = resolveProductPricing(live);
+  const today = new Date().toISOString().slice(0, 10);
+
+  const resolvedItems = cart.map((item) => {
+    const liveProduct = products.find((p) => p.id === item.product.id) || item.product;
+    const resolved = resolveProductPricing(liveProduct, today);
+    const promoActive = isPromotionActive(liveProduct, today);
+    const effectiveStock = Math.max(0, Math.min(liveProduct.stock, item.product.stock));
     return {
-      ...item,
+      rawProductId: item.product.id,
       product: resolved,
+      quantity: item.quantity,
+      effectiveStock,
+      promoActive,
+      lineTotal: resolved.price * item.quantity,
     };
   });
 
-  const subtotal = enrichedCart.reduce(
-    (sum, item) => sum + item.product.price * item.quantity,
-    0,
-  );
-  const totalUnits = enrichedCart.reduce((sum, item) => sum + item.quantity, 0);
+  const subtotal = resolvedItems.reduce((acc, row) => acc + row.lineTotal, 0);
+  const totalCount = resolvedItems.reduce((acc, row) => acc + row.quantity, 0);
   const shippingCost = 0;
   const total = subtotal + shippingCost;
 
-  const handleQtyChange = (productId: string, nextQty: number) => {
-    setItemError(null);
-    const res = updateCartQuantity(productId, nextQty);
-    if (!res.ok && res.error) {
-      setItemError({ id: productId, text: res.error });
+  const handleQtyChange = async (productId: string, nextQty: number, maxStock: number) => {
+    setActionError('');
+    if (nextQty < 1) {
+      setBusyId(productId);
+      const res = await removeFromCart(productId);
+      setBusyId(null);
+      if (!res.ok) setActionError(res.error || 'No se pudo eliminar el producto.');
+      return;
     }
+    if (maxStock <= 0) {
+      setActionError('Este producto no tiene stock disponible en este momento.');
+      return;
+    }
+    if (nextQty > maxStock) {
+      setActionError(`Solo hay ${maxStock} unidades disponibles en inventario.`);
+      return;
+    }
+    setBusyId(productId);
+    const res = await updateCartQuantity(productId, nextQty);
+    setBusyId(null);
+    if (!res.ok) setActionError(res.error || 'No se pudo actualizar la cantidad.');
   };
 
-  if (enrichedCart.length === 0) {
-    return (
-      <div className="max-w-3xl mx-auto px-4 sm:px-6 py-20 text-center">
-        {cartAlerts.length > 0 && (
-          <div className="mb-8 p-4 bg-amber-500/10 border border-amber-500/30 rounded-2xl text-left">
-            <div className="flex items-start justify-between gap-3">
-              <div className="space-y-1">
-                <p className="text-xs font-bold uppercase tracking-wider text-amber-300">
-                  Actualización de tu carrito
-                </p>
-                {cartAlerts.map((alert) => (
-                  <p key={alert} className="text-xs text-[var(--text-secondary)]">
-                    {alert}
-                  </p>
-                ))}
-              </div>
-              <button
-                type="button"
-                onClick={dismissCartAlerts}
-                className="text-xs font-semibold text-amber-300 underline cursor-pointer shrink-0"
-              >
-                Cerrar
-              </button>
-            </div>
-          </div>
-        )}
+  const handleRemove = async (productId: string) => {
+    setActionError('');
+    setBusyId(productId);
+    const res = await removeFromCart(productId);
+    setBusyId(null);
+    if (!res.ok) setActionError(res.error || 'No se pudo eliminar el producto.');
+  };
 
-        <div className="w-16 h-16 bg-[var(--bg-panel)] border border-[var(--border-color)] rounded-2xl flex items-center justify-center mx-auto mb-5 text-[var(--text-muted)]">
-          <svg className="w-8 h-8" fill="none" stroke="currentColor" strokeWidth="1.8" viewBox="0 0 24 24">
-            <path d="M6 2L3 6v14a2 2 0 002 2h14a2 2 0 002-2V6l-3-4z" />
-            <line x1="3" y1="6" x2="21" y2="6" />
-            <path d="M16 10a4 4 0 01-8 0" />
-          </svg>
-        </div>
-        <h1 className="font-['Barlow_Condensed',sans-serif] font-black text-3xl sm:text-4xl uppercase text-[var(--text-primary)] mb-3">
-          Tu carrito está vacío. Explora el catálogo para agregar productos
+  const handleClear = async () => {
+    setActionError('');
+    setBusyId('clear');
+    const res = await clearCart();
+    setBusyId(null);
+    if (!res.ok) setActionError(res.error || 'No se pudo vaciar el carrito.');
+  };
+
+  const handleProceedCheckout = () => {
+    setActionError('');
+    if (!resolvedItems.length) return;
+    for (const row of resolvedItems) {
+      if (row.effectiveStock <= 0 || row.quantity > row.effectiveStock) {
+        setActionError(
+          `Revisa la cantidad de "${row.product.name}". Disponible: ${row.effectiveStock}.`,
+        );
+        return;
+      }
+    }
+    navigate('checkout');
+  };
+
+  if (!resolvedItems.length) {
+    return (
+      <div className="max-w-3xl mx-auto px-4 sm:px-6 py-24 text-center">
+        <p className="text-xs font-bold uppercase tracking-[0.2em] text-[var(--brand-text)] mb-2">
+          Carrito de compras
+        </p>
+        <h1 className="font-['Barlow_Condensed',sans-serif] font-black text-4xl uppercase text-[var(--text-primary)] mb-3">
+          Tu carrito está vacío
         </h1>
-        <p className="text-sm text-[var(--text-secondary)] mb-8">
-          Descubre bicicletas, componentes, accesorios e indumentaria con entrega nacional.
+        <p className="text-sm text-[var(--text-secondary)] mb-6">
+          Explora bicicletas, componentes, indumentaria y accesorios para armar tu pedido.
         </p>
         <button
+          type="button"
           onClick={() => navigate('catalog')}
-          className="px-7 py-3.5 bg-[var(--brand-action)] hover:bg-[var(--brand-hover)] text-[#0B0D0E] font-bold text-sm rounded-xl transition-colors cursor-pointer"
+          className="px-6 py-3 bg-[var(--brand-action)] hover:bg-[var(--brand-hover)] text-[#0B0D0E] font-bold text-sm rounded-xl transition-colors cursor-pointer"
         >
-          Explorar catálogo
+          Ir al catálogo
         </button>
       </div>
     );
   }
 
   return (
-    <div className="max-w-7xl mx-auto px-4 sm:px-6 py-10">
-      <div className="flex items-center justify-between gap-4 mb-6">
+    <div className="max-w-6xl mx-auto px-4 sm:px-6 py-10">
+      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 mb-8">
         <div>
-          <h1 className="font-['Barlow_Condensed',sans-serif] font-black text-4xl uppercase text-[var(--text-primary)]">
+          <p className="text-xs font-bold uppercase tracking-[0.2em] text-[var(--brand-text)]">
             Carrito de compras
-          </h1>
-          <p className="tabular-nums text-sm text-[var(--text-secondary)] mt-1">
-            {totalUnits} {totalUnits === 1 ? 'artículo' : 'artículos'} seleccionados
           </p>
+          <h1 className="font-['Barlow_Condensed',sans-serif] font-black text-4xl uppercase text-[var(--text-primary)] mt-1">
+            Tu pedido ({totalCount} {totalCount === 1 ? 'artículo' : 'artículos'})
+          </h1>
         </div>
-        <button
-          onClick={() => navigate('catalog')}
-          className="text-sm text-[var(--brand-text)] hover:underline font-medium cursor-pointer"
-        >
-          Seguir comprando
-        </button>
-      </div>
-
-      {cartAlerts.length > 0 && (
-        <div className="mb-6 p-4 bg-amber-500/10 border border-amber-500/30 rounded-2xl flex items-start justify-between gap-4">
-          <div className="space-y-1">
-            <p className="text-xs font-bold uppercase tracking-wider text-amber-300">
-              Ajustes por inventario o cambio de precios
-            </p>
-            {cartAlerts.map((alert) => (
-              <p key={alert} className="text-xs text-[var(--text-secondary)]">
-                {alert}
-              </p>
-            ))}
-          </div>
+        <div className="flex items-center gap-3">
           <button
             type="button"
-            onClick={dismissCartAlerts}
-            className="text-xs font-semibold text-amber-300 underline cursor-pointer shrink-0"
+            onClick={() => navigate('catalog')}
+            className="px-4 py-2 border border-[var(--border-color)] hover:bg-[var(--surface-subtle)] text-xs font-semibold text-[var(--text-primary)] rounded-xl cursor-pointer"
           >
-            Entendido
+            Seguir comprando
+          </button>
+          <button
+            type="button"
+            disabled={busyId === 'clear'}
+            onClick={() => void handleClear()}
+            className="px-4 py-2 border border-red-500/30 bg-red-500/10 hover:bg-red-500/20 text-xs font-semibold text-red-400 rounded-xl cursor-pointer disabled:opacity-60"
+          >
+            Vaciar carrito
+          </button>
+        </div>
+      </div>
+
+      {!currentUser && (
+        <div className="mb-6 p-3.5 rounded-xl bg-amber-500/10 border border-amber-500/30 text-xs text-amber-300 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+          <span>
+            Estás comprando como invitado. Inicia sesión si quieres sincronizar tu carrito en tu cuenta.
+          </span>
+          <button
+            type="button"
+            onClick={() => navigate('login')}
+            className="font-bold underline text-amber-200 cursor-pointer shrink-0"
+          >
+            Iniciar sesión
           </button>
         </div>
       )}
 
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-8">
-        <motion.div layout className="lg:col-span-8 space-y-4">
-          <AnimatePresence mode="popLayout">
-          {enrichedCart.map((item) => {
-            const lineTotal = item.product.price * item.quantity;
-            const err = itemError?.id === item.product.id ? itemError.text : null;
-            const maxQty = Math.min(20, item.product.stock);
-            const priceChanged =
-              typeof item.savedUnitPrice === 'number' &&
-              item.savedUnitPrice !== item.product.price;
+      {actionError && (
+        <div
+          role="alert"
+          className="mb-6 p-3.5 rounded-xl bg-red-500/10 border border-red-500/30 text-xs text-red-400"
+        >
+          {actionError}
+        </div>
+      )}
 
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-8">
+        <div className="lg:col-span-8 space-y-4">
+          {resolvedItems.map((row) => {
+            const { product, quantity, effectiveStock, promoActive, lineTotal, rawProductId } = row;
+            const isBusy = busyId === rawProductId;
             return (
-              <motion.div
-                key={item.product.id}
-                layout="position"
-                initial={{ opacity: 0, y: 16 }}
-                animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0, x: -32, scale: 0.96 }}
-                transition={{
-                  layout: { duration: 0.34, ease: [0.16, 1, 0.3, 1] },
-                  opacity: { duration: 0.22 },
-                }}
-                className="bg-[var(--bg-panel)] border border-[var(--border-color)] rounded-2xl p-4 sm:p-5 flex flex-col sm:flex-row gap-4 sm:items-center justify-between"
+              <div
+                key={rawProductId}
+                className="bg-[var(--bg-panel)] border border-[var(--border-color)] rounded-2xl p-4 sm:p-5 flex flex-col sm:flex-row items-start sm:items-center gap-4"
               >
-                <div className="flex items-center gap-4 min-w-0">
+                <button
+                  type="button"
+                  onClick={() => navigate('product-detail', product.id)}
+                  className="w-24 h-24 rounded-xl overflow-hidden bg-[#EEF1EF] border border-[var(--border-color)] shrink-0 cursor-pointer"
+                >
+                  <img
+                    src={product.imageUrl || DEFAULT_PRODUCT_IMAGE}
+                    alt={product.name}
+                    referrerPolicy="no-referrer"
+                    className="w-full h-full object-cover"
+                  />
+                </button>
+
+                <div className="flex-1 min-w-0">
+                  <p className="text-[11px] font-bold uppercase tracking-wider text-[var(--brand-text)]">
+                    {product.brand}
+                  </p>
                   <button
                     type="button"
-                    onClick={() => navigate('product-detail', item.product.id)}
-                    className="product-image-frame w-20 h-20 rounded-xl overflow-hidden border border-[var(--border-color)] shrink-0 cursor-pointer"
+                    onClick={() => navigate('product-detail', product.id)}
+                    className="text-left font-bold text-base text-[var(--text-primary)] hover:underline truncate block cursor-pointer"
                   >
-                    <img
-                      src={item.product.imageUrl}
-                      alt={item.product.name}
-                      referrerPolicy="no-referrer"
-                      className="w-full h-full object-contain p-1.5"
-                    />
+                    {product.name}
                   </button>
-                  <div className="min-w-0">
-                    <p className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-                      {item.product.brand} · Stock: {item.product.stock}
-                    </p>
-                    <button
-                      type="button"
-                      onClick={() => navigate('product-detail', item.product.id)}
-                      className="font-semibold text-[var(--text-primary)] hover:text-[var(--brand-text)] text-left truncate block max-w-xs sm:max-w-sm cursor-pointer"
-                    >
-                      {item.product.name}
-                    </button>
-                    <div className="flex items-center gap-2 mt-1">
-                      <span className="tabular-nums text-xs text-[var(--text-secondary)]">
-                        Unitario: {formatCOP(item.product.price)}
+                  <div className="mt-1 flex flex-wrap items-baseline gap-2">
+                    <span className="tabular-nums font-bold text-sm text-[var(--text-primary)]">
+                      {formatCOP(product.price)}
+                    </span>
+                    {promoActive && product.originalPrice && product.originalPrice > product.price && (
+                      <span className="tabular-nums text-xs line-through text-[var(--text-muted)]">
+                        {formatCOP(product.originalPrice)}
                       </span>
-                      {priceChanged && item.savedUnitPrice && (
-                        <span className="tabular-nums text-xs text-[var(--text-muted)] line-through">
-                          {formatCOP(item.savedUnitPrice)}
-                        </span>
-                      )}
-                    </div>
-                    {err && <p className="text-xs text-red-400 mt-1">{err}</p>}
+                    )}
+                    <span className="tabular-nums text-xs text-[var(--text-muted)]">
+                      · Stock disp.: {effectiveStock}
+                    </span>
                   </div>
                 </div>
 
-                <div className="flex items-center justify-between sm:justify-end gap-5">
-                  {/* Stepper (min = 1 per HU11) */}
-                  <div className="flex items-center border border-[var(--border-color)] bg-[var(--bg-primary)] rounded-xl">
+                <div className="flex items-center justify-between sm:justify-end gap-4 w-full sm:w-auto">
+                  <div className="inline-flex items-center border border-[var(--border-color)] rounded-xl bg-[var(--bg-primary)]">
                     <button
                       type="button"
-                      disabled={item.quantity <= 1}
-                      onClick={() => handleQtyChange(item.product.id, item.quantity - 1)}
-                      className="px-3 py-2 text-sm text-[var(--text-primary)] disabled:text-[var(--text-muted)] cursor-pointer disabled:cursor-not-allowed"
+                      disabled={isBusy}
+                      onClick={() => void handleQtyChange(rawProductId, quantity - 1, effectiveStock)}
                       aria-label="Disminuir cantidad"
+                      className="w-9 h-9 text-sm font-bold text-[var(--text-primary)] hover:bg-[var(--surface-subtle)] rounded-l-xl cursor-pointer disabled:opacity-50"
                     >
                       −
                     </button>
-                    <span className="tabular-nums px-3 py-2 text-sm font-bold text-[var(--text-primary)]">
-                      {item.quantity}
+                    <span className="tabular-nums px-3 text-sm font-bold text-[var(--text-primary)]">
+                      {quantity}
                     </span>
                     <button
                       type="button"
-                      onClick={() => {
-                        if (item.quantity >= maxQty) {
-                          setItemError({
-                            id: item.product.id,
-                            text: `Solo hay ${item.product.stock} unidades disponibles`,
-                          });
-                          return;
-                        }
-                        handleQtyChange(item.product.id, item.quantity + 1);
-                      }}
-                      className="px-3 py-2 text-sm text-[var(--text-primary)] cursor-pointer"
+                      disabled={isBusy || quantity >= effectiveStock}
+                      onClick={() => void handleQtyChange(rawProductId, quantity + 1, effectiveStock)}
                       aria-label="Aumentar cantidad"
+                      className="w-9 h-9 text-sm font-bold text-[var(--text-primary)] hover:bg-[var(--surface-subtle)] rounded-r-xl cursor-pointer disabled:opacity-40"
                     >
                       +
                     </button>
                   </div>
 
-                  <div className="text-right min-w-[110px]">
-                    <p className="text-[11px] uppercase tracking-wider text-[var(--text-muted)]">
-                      Valor parcial
-                    </p>
-                    <p className="tabular-nums font-bold text-base text-[var(--text-primary)]">
+                  <div className="text-right min-w-[96px]">
+                    <p className="tabular-nums font-bold text-sm text-[var(--text-primary)]">
                       {formatCOP(lineTotal)}
                     </p>
+                    <button
+                      type="button"
+                      disabled={isBusy}
+                      onClick={() => void handleRemove(rawProductId)}
+                      className="text-xs text-red-400 hover:underline mt-0.5 cursor-pointer disabled:opacity-50"
+                    >
+                      Eliminar
+                    </button>
                   </div>
-
-                  <button
-                    type="button"
-                    onClick={() => removeFromCart(item.product.id)}
-                    className="text-xs font-semibold text-red-400 hover:text-red-300 px-2.5 py-1.5 rounded-lg hover:bg-red-500/10 transition-colors cursor-pointer"
-                  >
-                    Eliminar
-                  </button>
                 </div>
-              </motion.div>
+              </div>
             );
           })}
-          </AnimatePresence>
-        </motion.div>
+        </div>
 
-        {/* Summary */}
         <aside className="lg:col-span-4">
-          <motion.div layout className="bg-[var(--bg-panel)] border border-[var(--border-color)] rounded-2xl p-6 space-y-4 sticky top-24">
-            <h2 className="font-['Barlow_Condensed',sans-serif] font-black text-2xl uppercase text-[var(--text-primary)]">
-              Resumen de compra
+          <div className="bg-[var(--bg-panel)] border border-[var(--border-color)] rounded-2xl p-6 space-y-4 sticky top-24">
+            <h2 className="font-['Barlow_Condensed',sans-serif] font-bold text-2xl uppercase text-[var(--text-primary)]">
+              Resumen
             </h2>
-
-            <div className="space-y-2.5 text-sm border-b border-[var(--border-color)] pb-4">
+            <div className="space-y-2 text-sm">
               <div className="flex justify-between text-[var(--text-secondary)]">
-                <span>Subtotal ({totalUnits} unid.)</span>
-                <span className="tabular-nums text-[var(--text-primary)] font-medium">
+                <span>Subtotal</span>
+                <span className="tabular-nums text-[var(--text-primary)]">
                   {formatCOP(subtotal)}
                 </span>
               </div>
               <div className="flex justify-between text-[var(--text-secondary)]">
-                <span>Envío nacional</span>
+                <span>Envío</span>
                 <span className="text-emerald-400 font-semibold">Gratis</span>
               </div>
-            </div>
-
-            <div className="flex justify-between items-baseline">
-              <span className="font-semibold text-[var(--text-primary)]">Total a pagar</span>
-              <span className="tabular-nums font-['Barlow_Condensed',sans-serif] font-black text-3xl text-[var(--brand-text)]">
-                {formatCOP(total)}
-              </span>
+              <div className="pt-3 border-t border-[var(--border-color)] flex justify-between items-baseline">
+                <span className="font-bold text-[var(--text-primary)]">Total</span>
+                <span className="tabular-nums font-['Barlow_Condensed',sans-serif] font-black text-3xl text-[var(--brand-text)]">
+                  {formatCOP(total)}
+                </span>
+              </div>
             </div>
 
             <button
               type="button"
-              onClick={() => navigate('checkout')}
-              className="w-full py-3.5 bg-[var(--brand-action)] hover:bg-[var(--brand-hover)] active:scale-[0.98] text-[#0B0D0E] font-bold text-sm uppercase tracking-wider rounded-xl transition-all duration-200 cursor-pointer"
+              onClick={handleProceedCheckout}
+              className="w-full py-3.5 bg-[var(--brand-action)] hover:bg-[var(--brand-hover)] text-[#0B0D0E] font-bold text-sm uppercase tracking-wider rounded-xl transition-colors cursor-pointer"
             >
-              Continuar al pago
+              Continuar al checkout
             </button>
-          </motion.div>
+          </div>
         </aside>
       </div>
     </div>
