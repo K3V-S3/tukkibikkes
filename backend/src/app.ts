@@ -1344,11 +1344,13 @@ async function app(req: Request, env: Env, ctx?: ExecutionContextLike): Promise<
         : existing.price;
     const nextOriginalPrice =
       'originalPrice' in b
-        ? typeof b.originalPrice === 'number' &&
-          Number.isFinite(b.originalPrice) &&
-          b.originalPrice > 0
-          ? Math.round(b.originalPrice)
-          : null
+        ? b.originalPrice === null
+          ? null
+          : typeof b.originalPrice === 'number' &&
+              Number.isFinite(b.originalPrice) &&
+              b.originalPrice > 0
+            ? Math.round(b.originalPrice)
+            : existing.original_price
         : existing.original_price;
     const nextDescription =
       typeof b.description === 'string' ? text(b.description, 2000) : existing.description;
