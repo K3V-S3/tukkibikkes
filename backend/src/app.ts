@@ -1285,9 +1285,9 @@ async function app(req: Request, env: Env, ctx?: ExecutionContextLike): Promise<
         : '{}';
     const pid = id('p');
     const stamp = now();
-    await db
+   await db
       .prepare(
-        'INSERT INTO products(id,name,brand,category,price,original_price,description,specs_json,image_url,additional_images_json,stock,active,sold,rating,reviews_count,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,0,5.0,0,?)',
+        'INSERT INTO products(id,name,brand,category,price,original_price,description,specs_json,image_url,additional_images_json,stock,active,sold,rating,reviews_count,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,0,5.0,0,?,?)',
       )
       .bind(
         pid,
@@ -1302,6 +1302,7 @@ async function app(req: Request, env: Env, ctx?: ExecutionContextLike): Promise<
         '[]',
         stock,
         active,
+        stamp,
         stamp,
       )
       .run();
