@@ -70,6 +70,12 @@ interface ProductRow {
   category: string;
   price: number;
   original_price: number | null;
+  normal_price: number | null;
+  promo_type: string | null;
+  discount_percent: number | null;
+  special_price: number | null;
+  promo_start_date: string | null;
+  promo_end_date: string | null;
   description: string;
   specs_json: string;
   image_url: string;
@@ -251,6 +257,12 @@ function product(r: ProductRow) {
     category: r.category,
     price: r.price,
     originalPrice: r.original_price ?? undefined,
+    normalPrice: r.normal_price ?? undefined,
+    promoType: (r.promo_type as 'percentage' | 'special_price' | null) ?? null,
+    discountPercent: r.discount_percent ?? undefined,
+    specialPrice: r.special_price ?? undefined,
+    promoStartDate: r.promo_start_date ?? undefined,
+    promoEndDate: r.promo_end_date ?? undefined,
     description: r.description,
     specs: JSON.parse(r.specs_json || '{}'),
     imageUrl: r.image_url,
@@ -1352,6 +1364,55 @@ async function app(req: Request, env: Env, ctx?: ExecutionContextLike): Promise<
             ? Math.round(b.originalPrice)
             : existing.original_price
         : existing.original_price;
+    const nextNormalPrice =
+      'normalPrice' in b
+        ? b.normalPrice === null
+          ? null
+          : typeof b.normalPrice === 'number' &&
+              Number.isFinite(b.normalPrice) &&
+              b.normalPrice > 0
+            ? Math.round(b.normalPrice)
+            : existing.normal_price
+        : existing.normal_price;
+    const nextPromoType =
+      'promoType' in b
+        ? b.promoType === 'percentage' || b.promoType === 'special_price'
+          ? b.promoType
+          : null
+        : existing.promo_type;
+    const nextDiscountPercent =
+      'discountPercent' in b
+        ? b.discountPercent === null || b.discountPercent === undefined
+          ? null
+          : typeof b.discountPercent === 'number' &&
+              Number.isFinite(b.discountPercent) &&
+              b.discountPercent > 0 &&
+              b.discountPercent < 100
+            ? Math.round(b.discountPercent)
+            : existing.discount_percent
+        : existing.discount_percent;
+    const nextSpecialPrice =
+      'specialPrice' in b
+        ? b.specialPrice === null || b.specialPrice === undefined
+          ? null
+          : typeof b.specialPrice === 'number' &&
+              Number.isFinite(b.specialPrice) &&
+              b.specialPrice > 0
+            ? Math.round(b.specialPrice)
+            : existing.special_price
+        : existing.special_price;
+    const nextPromoStartDate =
+      'promoStartDate' in b
+        ? b.promoStartDate === null || b.promoStartDate === undefined
+          ? null
+          : text(b.promoStartDate, 20) || null
+        : existing.promo_start_date;
+    const nextPromoEndDate =
+      'promoEndDate' in b
+        ? b.promoEndDate === null || b.promoEndDate === undefined
+          ? null
+          : text(b.promoEndDate, 20) || null
+        : existing.promo_end_date;
     const nextDescription =
       typeof b.description === 'string' ? text(b.description, 2000) : existing.description;
     const nextImageUrl =
@@ -1369,7 +1430,7 @@ async function app(req: Request, env: Env, ctx?: ExecutionContextLike): Promise<
         : existing.specs_json;
     await db
       .prepare(
-        'UPDATE products SET name=?,brand=?,category=?,price=?,original_price=?,description=?,specs_json=?,image_url=?,stock=?,active=?,updated_at=? WHERE id=?',
+        'UPDATE products SET name=?,brand=?,category=?,price=?,original_price=?,normal_price=?,promo_type=?,discount_percent=?,special_price=?,promo_start_date=?,promo_end_date=?,description=?,specs_json=?,image_url=?,stock=?,active=?,updated_at=? WHERE id=?',
       )
       .bind(
         nextName,
@@ -1377,6 +1438,12 @@ async function app(req: Request, env: Env, ctx?: ExecutionContextLike): Promise<
         nextCategory,
         nextPrice,
         nextOriginalPrice,
+        nextNormalPrice,
+        nextPromoType,
+        nextDiscountPercent,
+        nextSpecialPrice,
+        nextPromoStartDate,
+        nextPromoEndDate,
         nextDescription,
         nextSpecsJson,
         nextImageUrl,
