@@ -32,7 +32,7 @@ export default function OrderConfirmView({ state, actions }: Props) {
 
   return (
     <div className="max-w-3xl mx-auto px-4 sm:px-6 py-14">
-      <div className="bg-[var(--bg-panel)] border border-[var(--border-color)] rounded-2xl p-6 sm:p-8">
+      <div className="bg-[var(--bg-panel)] border border-[var(--border-color)] rounded-2xl p-6 sm:p-8 overflow-hidden">
         <div className="text-center pb-6 border-b border-[var(--border-color)]">
           <div
             className={`w-16 h-16 rounded-full flex items-center justify-center mx-auto mb-4 ${
@@ -56,7 +56,7 @@ export default function OrderConfirmView({ state, actions }: Props) {
           <p className="text-xs font-bold uppercase tracking-[0.2em] text-[var(--brand-text)]">
             {isPending ? 'Pedido registrado · Pendiente de pago' : 'Pago confirmado'}
           </p>
-          <h1 className="font-['Barlow_Condensed',sans-serif] font-black text-4xl sm:text-5xl uppercase text-[var(--text-primary)] mt-1">
+          <h1 className="font-['Barlow_Condensed',sans-serif] font-black text-2xl sm:text-4xl uppercase text-[var(--text-primary)] mt-1 leading-tight break-all max-w-full">
             Pedido {order.id}
           </h1>
           <p className="text-sm text-[var(--text-secondary)] mt-2">
@@ -78,7 +78,7 @@ export default function OrderConfirmView({ state, actions }: Props) {
               Estado: {order.paymentStatus || (isPending ? 'Pendiente' : 'Aprobado')}
             </p>
             {order.transactionCode && (
-              <p className="tabular-nums text-xs text-[var(--brand-text)] mt-1">
+              <p className="tabular-nums text-xs text-[var(--brand-text)] mt-1 break-all">
                 Código transacción: {order.transactionCode}
               </p>
             )}
@@ -104,11 +104,11 @@ export default function OrderConfirmView({ state, actions }: Props) {
             Productos del pedido
           </p>
           {order.items.map((item, idx) => (
-            <div key={`${item.name}-${idx}`} className="flex justify-between text-sm">
+            <div key={`${item.name}-${idx}`} className="flex justify-between text-sm gap-4">
               <span className="text-[var(--text-secondary)]">
                 {item.name} × <span className="tabular-nums">{item.quantity}</span>
               </span>
-              <span className="tabular-nums font-semibold text-[var(--text-primary)]">
+              <span className="tabular-nums font-semibold text-[var(--text-primary)] shrink-0">
                 {formatCOP(item.price * item.quantity)}
               </span>
             </div>
