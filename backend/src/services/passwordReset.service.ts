@@ -27,52 +27,44 @@ export interface PasswordResetContext {
   waitUntil(promise: Promise<unknown>): void;
 }
 
-let schemaReadyPromise: Promise<void> | null = null;
-
 export async function ensureEmailVerificationSchema(db: D1Database): Promise<void> {
-  if (!schemaReadyPromise) {
-    schemaReadyPromise = (async () => {
-      try {
-        const info = await db.prepare('PRAGMA table_info(users)').all<{ name?: string }>();
-        const cols = new Set((info?.results || []).map((c) => String(c?.name || '')));
-        if (!cols.has('document')) {
-          await db.prepare('ALTER TABLE users ADD COLUMN document TEXT').run();
-        }
-        if (!cols.has('account_status')) {
-          await db
-            .prepare("ALTER TABLE users ADD COLUMN account_status TEXT NOT NULL DEFAULT 'active'")
-            .run();
-        }
-        await db
-          .prepare(
-            'CREATE TABLE IF NOT EXISTS email_verification_tokens (token_hash TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, expires_at TEXT NOT NULL, used_at TEXT, claim_id TEXT UNIQUE, created_at TEXT NOT NULL)',
-          )
-          .run();
-        await db
-          .prepare(
-            'CREATE INDEX IF NOT EXISTS idx_email_verification_user_created ON email_verification_tokens(user_id, created_at DESC)',
-          )
-          .run();
-        await db
-          .prepare(
-            'CREATE INDEX IF NOT EXISTS idx_email_verification_expiry ON email_verification_tokens(expires_at)',
-          )
-          .run();
-        const migTable = await db
-          .prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='d1_migrations'")
-          .first<{ name?: string }>();
-        if (migTable?.name) {
-          await db
-            .prepare("INSERT OR IGNORE INTO d1_migrations(name) VALUES('0005_email_verification.sql')")
-            .run();
-        }
-      } catch (err) {
-        schemaReadyPromise = null;
-        throw err;
-      }
-    })();
+  try {
+    const info = await db.prepare('PRAGMA table_info(users)').all<{ name?: string }>();
+    const cols = new Set((info?.results || []).map((c) => String(c?.name || '')));
+    if (!cols.has('document')) {
+      await db.prepare('ALTER TABLE users ADD COLUMN document TEXT').run();
+    }
+    if (!cols.has('account_status')) {
+      await db
+        .prepare("ALTER TABLE users ADD COLUMN account_status TEXT NOT NULL DEFAULT 'active'")
+        .run();
+    }
+    await db
+      .prepare(
+        'CREATE TABLE IF NOT EXISTS email_verification_tokens (token_hash TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, expires_at TEXT NOT NULL, used_at TEXT, claim_id TEXT UNIQUE, created_at TEXT NOT NULL)',
+      )
+      .run();
+    await db
+      .prepare(
+        'CREATE INDEX IF NOT EXISTS idx_email_verification_user_created ON email_verification_tokens(user_id, created_at DESC)',
+      )
+      .run();
+    await db
+      .prepare(
+        'CREATE INDEX IF NOT EXISTS idx_email_verification_expiry ON email_verification_tokens(expires_at)',
+      )
+      .run();
+    const migTable = await db
+      .prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='d1_migrations'")
+      .first<{ name?: string }>();
+    if (migTable?.name) {
+      await db
+        .prepare("INSERT OR IGNORE INTO d1_migrations(name) VALUES('0005_email_verification.sql')")
+        .run();
+    }
+  } catch (err) {
+    console.warn('[Schema check warning]:', err instanceof Error ? err.message : String(err));
   }
-  return schemaReadyPromise;
 }
 
 const JSON_HEADERS = {
