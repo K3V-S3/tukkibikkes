@@ -115,7 +115,7 @@ export interface AppActions {
     document?: string;
   }) => Promise<ActionResult>;
   changePassword: (currentPassword: string, newPassword: string) => Promise<ActionResult>;
-  addToCart: (productId: string, quantity?: number) => Promise<ActionResult>;
+  addToCart: (productOrId: string | Product, quantity?: number) => Promise<ActionResult>;
   updateCartQuantity: (productId: string, quantity: number) => Promise<ActionResult>;
   removeFromCart: (productId: string) => Promise<ActionResult>;
   clearCart: () => Promise<ActionResult>;
@@ -682,22 +682,25 @@ export function App() {
   );
 
   const addToCart = useCallback(
-    async (productId: string, quantity = 1): Promise<ActionResult> => {
-      const prod = products.find((p) => p.id === productId);
-      if (!prod || !prod.active) {
+    async (productOrId: string | Product, quantity = 1): Promise<ActionResult> => {
+      const productId = typeof productOrId === 'string' ? productOrId : productOrId?.id;
+      const prod =
+        products.find((p) => p.id === productId) ||
+        (typeof productOrId === 'object' && productOrId ? productOrId : undefined);
+      if (!prod || !prod.id || prod.active === false) {
         return { ok: false, error: 'Producto no disponible.' };
       }
-      if (prod.stock < 1) {
+      if ((Number(prod.stock) || 0) < 1) {
         return { ok: false, error: 'Producto sin stock disponible.' };
       }
-      const existing = cart.find((c) => c.product.id === productId);
+      const existing = cart.find((c) => c.product.id === prod.id);
       const nextQty = (existing?.quantity || 0) + quantity;
-      if (nextQty > prod.stock) {
+      if (nextQty > Number(prod.stock)) {
         return { ok: false, error: `Solo hay ${prod.stock} unidades disponibles.` };
       }
 
       const nextCart = existing
-        ? cart.map((c) => (c.product.id === productId ? { ...c, quantity: nextQty } : c))
+        ? cart.map((c) => (c.product.id === prod.id ? { ...c, quantity: nextQty } : c))
         : [...cart, { product: prod, quantity: nextQty }];
       setCart(nextCart);
 
@@ -705,7 +708,7 @@ export function App() {
         try {
           const res = await apiFetch('/api/cart', {
             method: 'POST',
-            body: JSON.stringify({ productId, quantity: nextQty }),
+            body: JSON.stringify({ productId: prod.id, quantity: nextQty }),
           });
           if (!res.ok) {
             const errData = await res.json().catch(() => ({}));
