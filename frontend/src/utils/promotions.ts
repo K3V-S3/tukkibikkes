@@ -1,34 +1,37 @@
 import type { Product } from '../types';
 
+function getLocalDateISO(date = new Date()): string {
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, '0');
+  const day = String(date.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+}
+
 export function isPromotionActive(
   product: Product,
-  today = new Date().toISOString().slice(0, 10),
+  today = getLocalDateISO(),
 ): boolean {
   if (!product || !product.active || !product.promoType) return false;
 
-  const startDate = typeof product.promoStartDate === 'string' ? product.promoStartDate.trim() : '';
-  const endDate = typeof product.promoEndDate === 'string' ? product.promoEndDate.trim() : '';
+  const startDate =
+    typeof product.promoStartDate === 'string' ? product.promoStartDate.trim() : '';
+  const endDate =
+    typeof product.promoEndDate === 'string' ? product.promoEndDate.trim() : '';
 
   if (startDate && today < startDate) return false;
   if (endDate && today > endDate) return false;
 
   if (product.promoType === 'percentage') {
-    return (
-      typeof product.discountPercent === 'number' &&
-      product.discountPercent > 0 &&
-      product.discountPercent < 100
-    );
+    const pct = Number(product.discountPercent);
+    return Number.isFinite(pct) && pct > 0 && pct < 100;
   }
 
   if (product.promoType === 'special_price') {
     const base = Math.round(
-      product.normalPrice ?? product.originalPrice ?? product.price ?? 0,
+      Number(product.normalPrice ?? product.originalPrice ?? product.price ?? 0),
     );
-    return (
-      typeof product.specialPrice === 'number' &&
-      product.specialPrice > 0 &&
-      product.specialPrice < base
-    );
+    const special = Number(product.specialPrice);
+    return Number.isFinite(special) && special > 0 && special < base;
   }
 
   return false;
@@ -36,23 +39,27 @@ export function isPromotionActive(
 
 export function resolveProductPricing(
   product: Product,
-  today = new Date().toISOString().slice(0, 10),
+  today = getLocalDateISO(),
 ): Product {
   if (!product) return product;
 
   const basePrice = Math.round(
-    product.normalPrice ?? product.originalPrice ?? product.price ?? 0,
+    Number(product.normalPrice ?? product.originalPrice ?? product.price ?? 0),
   );
 
   if (isPromotionActive(product, today)) {
     let promoPrice = basePrice;
-    if (product.promoType === 'percentage' && product.discountPercent) {
-      promoPrice = Math.max(
-        1,
-        Math.round(basePrice * (1 - product.discountPercent / 100)),
-      );
-    } else if (product.promoType === 'special_price' && product.specialPrice) {
-      promoPrice = Math.max(1, Math.round(product.specialPrice));
+    const pct = Number(product.discountPercent);
+    const special = Number(product.specialPrice);
+
+    if (product.promoType === 'percentage' && Number.isFinite(pct) && pct > 0) {
+      promoPrice = Math.max(1, Math.round(basePrice * (1 - pct / 100)));
+    } else if (
+      product.promoType === 'special_price' &&
+      Number.isFinite(special) &&
+      special > 0
+    ) {
+      promoPrice = Math.max(1, Math.round(special));
     }
 
     return {
