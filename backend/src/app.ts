@@ -97,7 +97,7 @@ interface UserRow {
   totalSpent?: number;
 }
 
-const MAX_BODY = 64 * 1024;
+const MAX_BODY = 5 * 1024 * 1024;
 const jsonHeaders = {
   'content-type': 'application/json; charset=utf-8',
   'cache-control': 'no-store',
