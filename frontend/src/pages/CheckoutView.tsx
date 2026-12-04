@@ -3,6 +3,7 @@ import type { AppState, AppActions } from '../App';
 import type { PaymentMethodCode } from '../types';
 import { formatCOP } from '../utils/currency';
 import { isValidEmail } from '../utils/emailValidation';
+import { resolveProductPricing } from '../utils/promotions';
 import { smoothScrollToY } from '../utils/smoothScroll';
 
 interface Props {
@@ -65,12 +66,15 @@ export default function CheckoutView({ state, actions }: Props) {
 
   const items = pendingOrder
     ? pendingOrder.items
-    : cart.map((c) => ({
-        productId: c.product.id,
-        name: c.product.name,
-        quantity: c.quantity,
-        price: c.product.price,
-      }));
+    : cart.map((c) => {
+        const resolved = resolveProductPricing(c.product);
+        return {
+          productId: resolved.id,
+          name: resolved.name,
+          quantity: c.quantity,
+          price: resolved.price,
+        };
+      });
 
   const subtotal = items.reduce((sum, item) => sum + item.price * item.quantity, 0);
   const shippingCost = 0;
