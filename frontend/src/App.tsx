@@ -8,7 +8,6 @@ import type {
   Review,
   User,
 } from './types';
-import { INITIAL_ORDERS, INITIAL_PRODUCTS, INITIAL_REVIEWS, INITIAL_USERS } from './data';
 import { isValidEmail } from './utils/emailValidation';
 import { isValidNewPassword, PASSWORD_POLICY_ERROR } from './utils/passwordPolicy';
 import { resolveProductPricing } from './utils/promotions';
@@ -231,11 +230,11 @@ export function App() {
   const [theme, setTheme] = useState<ThemeMode>(readInitialTheme);
 
   const [currentUser, setCurrentUser] = useState<User | null>(null);
-  const [users, setUsers] = useState<User[]>(INITIAL_USERS);
-  const [products, setProducts] = useState<Product[]>(INITIAL_PRODUCTS);
-  const [reviews, setReviews] = useState<Review[]>(INITIAL_REVIEWS);
+  const [users, setUsers] = useState<User[]>([]);
+  const [products, setProducts] = useState<Product[]>([]);
+  const [reviews, setReviews] = useState<Review[]>([]);
   const [cart, setCart] = useState<CartItem[]>(() => readGuestCart());
-  const [orders, setOrders] = useState<Order[]>(INITIAL_ORDERS);
+  const [orders, setOrders] = useState<Order[]>([]);
   const [lastOrderId, setLastOrderId] = useState<string | null>(null);
   const [pendingPayOrderId, setPendingPayOrderId] = useState<string | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
