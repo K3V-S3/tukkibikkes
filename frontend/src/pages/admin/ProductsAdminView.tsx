@@ -27,6 +27,14 @@ const CATEGORY_LABELS: Record<string, string> = Object.fromEntries(
 const MAX_IMAGE_BYTES = 2 * 1024 * 1024;
 const ALLOWED_IMAGE_TYPES = new Set(['image/png', 'image/jpeg', 'image/webp']);
 
+function toLocalDateInput(offsetDays = 0): string {
+  const d = new Date(Date.now() + offsetDays * 24 * 60 * 60 * 1000);
+  const year = d.getFullYear();
+  const month = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+}
+
 export default function ProductsAdminView({ state, actions }: Props) {
   const { products } = state;
   const { addProduct, updateProduct, toggleProductActive } = actions;
@@ -311,7 +319,9 @@ export default function ProductsAdminView({ state, actions }: Props) {
       if (product.promoType === 'special_price' && product.specialPrice) {
         return String(product.specialPrice);
       }
-      const base = Math.round(product.normalPrice ?? product.originalPrice ?? product.price);
+      const base = Math.round(
+        Number(product.normalPrice ?? product.originalPrice ?? product.price ?? 0),
+      );
       return base > 1 ? String(Math.max(1, Math.round(base * 0.9))) : '';
     }
     if (product.promoType === 'percentage' && product.discountPercent) {
@@ -321,8 +331,8 @@ export default function ProductsAdminView({ state, actions }: Props) {
   };
 
   const openPromoModal = (product: Product) => {
-    const today = new Date().toISOString().slice(0, 10);
-    const nextWeek = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+    const today = toLocalDateInput(0);
+    const nextWeek = toLocalDateInput(7);
     const initialType: PromoType = product.promoType || 'percentage';
     setPromoProduct(product);
     setPromoType(initialType);
@@ -351,7 +361,7 @@ export default function ProductsAdminView({ state, actions }: Props) {
     }
 
     const basePrice = Math.round(
-      promoProduct.normalPrice ?? promoProduct.originalPrice ?? promoProduct.price,
+      Number(promoProduct.normalPrice ?? promoProduct.originalPrice ?? promoProduct.price ?? 0),
     );
     const numVal = Number(promoValue);
 
@@ -409,7 +419,7 @@ export default function ProductsAdminView({ state, actions }: Props) {
     if (!promoProduct) return;
     setPromoLoading(true);
     const basePrice = Math.round(
-      promoProduct.normalPrice ?? promoProduct.originalPrice ?? promoProduct.price,
+      Number(promoProduct.normalPrice ?? promoProduct.originalPrice ?? promoProduct.price ?? 0),
     );
     const res = await updateProduct(promoProduct.id, {
       price: basePrice,
