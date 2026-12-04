@@ -85,8 +85,9 @@ export default function ProductDetailView({ state, actions, product: productProp
   const outOfStock = !product.active || stockCount <= 0;
   const maxBuyable = Math.max(1, Math.min(20, stockCount));
 
-  const handleAddToCart = () => {
-    const result = addToCart(product, qty);
+  const handleAddToCart = async () => {
+    setCartFeedback(null);
+    const result = await addToCart(product.id, qty);
     if (result?.ok) {
       setCartFeedback({
         ok: true,
