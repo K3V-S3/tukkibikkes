@@ -110,11 +110,11 @@ export default function Navbar({ state, actions }: Props) {
           {currentUser?.role === 'admin' && (
             <button
               onClick={() => navigate('admin-dashboard')}
-              className={`nav-link-fluid text-sm font-semibold tracking-wide transition-colors duration-200 cursor-pointer ${
-                view.startsWith('admin-')
-                  ? 'text-[var(--brand-text)]'
-                  : 'text-[var(--text-secondary)] hover:text-[var(--brand-text)]'
-              }`}
+             className={`nav-link-fluid text-sm font-semibold tracking-wide transition-colors duration-200 cursor-pointer ${
+            typeof view === 'string' && view.startsWith('admin-')
+              ? 'text-[var(--brand-text)]'
+              : 'text-[var(--text-secondary)] hover:text-[var(--brand-text)]'
+          }`}
             >
               Admin
             </button>
