@@ -14,20 +14,16 @@ import { isValidNewPassword, PASSWORD_POLICY_ERROR } from './utils/passwordPolic
 import { resolveProductPricing } from './utils/promotions';
 import { smoothScrollToY } from './utils/smoothScroll';
 import Navbar from './components/Navbar';
-import Footer from './components/Footer';
-import HomeView from './pages/HomeView';
-import CatalogView from './pages/CatalogView';
-import ProductDetailView from './pages/ProductDetailView';
-import CartView from './pages/CartView';
-import CheckoutView from './pages/CheckoutView';
-import OrderConfirmView from './pages/OrderConfirmView';
 import AccountView from './pages/AccountView';
+import CartView from './pages/CartView';
+import CatalogView from './pages/CatalogView';
+import CheckoutView from './pages/CheckoutView';
 import LoginView from './pages/LoginView';
-import AdminDashboardView from './pages/admin/AdminDashboardView';
+import OrderConfirmView from './pages/OrderConfirmView';
+import ProductDetailView from './pages/ProductDetailView';
+import DashboardView from './pages/admin/DashboardView';
 import ProductsAdminView from './pages/admin/ProductsAdminView';
-import OrdersAdminView from './pages/admin/OrdersAdminView';
 import UsersAdminView from './pages/admin/UsersAdminView';
-import InfoPageView, { type InfoPageKey } from './pages/InfoPageView';
 
 export type RouteKey =
   | 'home'
@@ -228,7 +224,7 @@ const ADMIN_ONLY_ROUTES: RouteKey[] = [
 ];
 
 export function App() {
-  const [route, setRoute] = useState<RouteKey>('home');
+  const [route, setRoute] = useState<RouteKey>('catalog');
   const [selectedProductId, setSelectedProductId] = useState<string | null>(null);
   const [catalogCategory, setCatalogCategory] = useState<string>('all');
   const [catalogSearch, setCatalogSearch] = useState<string>('');
@@ -631,7 +627,7 @@ export function App() {
     setCurrentUser(null);
     setOrders([]);
     setCart(readGuestCart());
-    setRoute('home');
+    setRoute('catalog');
   }, [apiFetch]);
 
   const updateProfile = useCallback(
@@ -1189,42 +1185,9 @@ export function App() {
     refreshBootstrap,
   };
 
-  const infoMap: Record<
-    Extract<
-      RouteKey,
-      | 'info-about'
-      | 'info-contact'
-      | 'info-shipping'
-      | 'info-returns'
-      | 'info-faq'
-      | 'info-terms'
-      | 'info-privacy'
-    >,
-    InfoPageKey
-  > = {
-    'info-about': 'about',
-    'info-contact': 'contact',
-    'info-shipping': 'shipping',
-    'info-returns': 'returns',
-    'info-faq': 'faq',
-    'info-terms': 'terms',
-    'info-privacy': 'privacy',
-  };
-
   const renderView = () => {
-    if (route in infoMap) {
-      return (
-        <InfoPageView
-          page={infoMap[route as keyof typeof infoMap]}
-          state={state}
-          actions={actions}
-        />
-      );
-    }
-
     switch (route) {
       case 'home':
-        return <HomeView state={state} actions={actions} />;
       case 'catalog':
         return <CatalogView state={state} actions={actions} />;
       case 'product-detail':
@@ -1240,15 +1203,14 @@ export function App() {
       case 'login':
         return <LoginView state={state} actions={actions} />;
       case 'admin':
-        return <AdminDashboardView state={state} actions={actions} />;
+      case 'admin-orders':
+        return <DashboardView state={state} actions={actions} />;
       case 'admin-products':
         return <ProductsAdminView state={state} actions={actions} />;
-      case 'admin-orders':
-        return <OrdersAdminView state={state} actions={actions} />;
       case 'admin-users':
         return <UsersAdminView state={state} actions={actions} />;
       default:
-        return <HomeView state={state} actions={actions} />;
+        return <CatalogView state={state} actions={actions} />;
     }
   };
 
@@ -1256,7 +1218,6 @@ export function App() {
     <div className="min-h-screen flex flex-col bg-[var(--bg-primary)] text-[var(--text-primary)] selection:bg-[var(--brand-action)] selection:text-[#0B0D0E]">
       <Navbar state={state} actions={actions} />
       <main className="flex-1">{renderView()}</main>
-      <Footer state={state} actions={actions} />
     </div>
   );
 }
