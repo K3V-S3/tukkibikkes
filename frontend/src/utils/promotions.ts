@@ -4,9 +4,13 @@ export function isPromotionActive(
   product: Product,
   today = new Date().toISOString().slice(0, 10),
 ): boolean {
-  if (!product.active || !product.promoType) return false;
-  if (product.promoStartDate && today < product.promoStartDate) return false;
-  if (product.promoEndDate && today > product.promoEndDate) return false;
+  if (!product || !product.active || !product.promoType) return false;
+
+  const startDate = typeof product.promoStartDate === 'string' ? product.promoStartDate.trim() : '';
+  const endDate = typeof product.promoEndDate === 'string' ? product.promoEndDate.trim() : '';
+
+  if (startDate && today < startDate) return false;
+  if (endDate && today > endDate) return false;
 
   if (product.promoType === 'percentage') {
     return (
@@ -18,7 +22,7 @@ export function isPromotionActive(
 
   if (product.promoType === 'special_price') {
     const base = Math.round(
-      product.normalPrice ?? product.originalPrice ?? product.price,
+      product.normalPrice ?? product.originalPrice ?? product.price ?? 0,
     );
     return (
       typeof product.specialPrice === 'number' &&
@@ -34,8 +38,10 @@ export function resolveProductPricing(
   product: Product,
   today = new Date().toISOString().slice(0, 10),
 ): Product {
+  if (!product) return product;
+
   const basePrice = Math.round(
-    product.normalPrice ?? product.originalPrice ?? product.price,
+    product.normalPrice ?? product.originalPrice ?? product.price ?? 0,
   );
 
   if (isPromotionActive(product, today)) {
