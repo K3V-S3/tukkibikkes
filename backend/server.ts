@@ -33,6 +33,13 @@ const VERIFY_TTL_MS = 30 * 60 * 1000;
 const RATE_LIMIT_WINDOW_MS = 15 * 60 * 1000;
 const MAX_RESET_REQUESTS_PER_WINDOW = 3;
 
+function getLocalDateIso(date = new Date()): string {
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, '0');
+  const day = String(date.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+}
+
 function sendJson(res: Response, status: number, body: unknown) {
   const payload = JSON.stringify(body);
   void vaciarColaBaseDatos().then(() => {
@@ -115,7 +122,7 @@ function seedAccounts() {
         role: 'admin',
         active: true,
         accountStatus: 'active',
-        createdAt: new Date().toISOString().slice(0, 10),
+        createdAt: getLocalDateIso(),
         orders: 0,
         totalSpent: 0,
       },
@@ -125,7 +132,7 @@ function seedAccounts() {
   }
 }
 
-let storeProducts: Product[] = initialProducts.map((p) => resolveProductPricing({ ...p }));
+let storeProducts: Product[] = initialProducts.map((p) => resolveProductPricing({ ...p }, getLocalDateIso()));
 let storeOrders: Order[] = initialOrders.map((o) => ({ ...o }));
 let storeReviews: ProductReview[] = [];
 let storeContacts: ContactMessage[] = [];
@@ -142,7 +149,7 @@ const initialAdditionalImagesById = new Map<string, string[]>(
 );
 
 function getSyncedProducts(): Product[] {
-  const today = new Date().toISOString().slice(0, 10);
+  const today = getLocalDateIso();
   return storeProducts.map((p) => {
     const withGallery =
       p.additionalImageUrls === undefined && initialAdditionalImagesById.has(p.id)
@@ -514,6 +521,7 @@ async function startServer() {
   console.log('Conectando con MySQL...');
   await comprobarConexion();
   const estadoGuardado = await cargarEstado();
+  const today = getLocalDateIso();
 
   accountsByEmail.clear();
   for (const cuenta of estadoGuardado.cuentas) {
@@ -522,8 +530,8 @@ async function startServer() {
   seedAccounts();
 
   storeProducts = estadoGuardado.productos.length
-    ? estadoGuardado.productos.map((producto) => resolveProductPricing(producto))
-    : initialProducts.map((producto) => resolveProductPricing({ ...producto }));
+    ? estadoGuardado.productos.map((producto) => resolveProductPricing(producto, today))
+    : initialProducts.map((producto) => resolveProductPricing({ ...producto }, today));
   storeOrders = estadoGuardado.pedidos.length
     ? estadoGuardado.pedidos
     : initialOrders.map((pedido) => ({ ...pedido }));
@@ -611,7 +619,7 @@ async function startServer() {
 
     account.user = {
       ...account.user,
-      lastAccessAt: new Date().toISOString().slice(0, 10),
+      lastAccessAt: getLocalDateIso(),
     };
     accountsByEmail.set(email, account);
     saveAccountsToDisk();
@@ -671,7 +679,7 @@ async function startServer() {
       role: 'customer',
       active: true,
       accountStatus: 'pending',
-      createdAt: new Date().toISOString().slice(0, 10),
+      createdAt: getLocalDateIso(),
       orders: 0,
       totalSpent: 0,
     };
@@ -800,7 +808,7 @@ async function startServer() {
       existing.user = {
         ...existing.user,
         accountStatus: 'active',
-        lastAccessAt: new Date().toISOString().slice(0, 10),
+        lastAccessAt: getLocalDateIso(),
       };
       accountsByEmail.set(email, existing);
       saveAccountsToDisk();
@@ -817,8 +825,8 @@ async function startServer() {
       role: 'customer',
       active: true,
       accountStatus: 'active',
-      createdAt: new Date().toISOString().slice(0, 10),
-      lastAccessAt: new Date().toISOString().slice(0, 10),
+      createdAt: getLocalDateIso(),
+      lastAccessAt: getLocalDateIso(),
       orders: 0,
       totalSpent: 0,
     };
@@ -978,7 +986,6 @@ async function startServer() {
     accountsByEmail.set(email, acc);
     saveAccountsToDisk();
 
-    // Invalidate other sessions and issue fresh session for current user
     revokeAllSessionsForEmail(email);
     const sessionToken = issueSessionCookie(res, email, true);
     return sendJson(res, 200, { ok: true, sessionToken });
@@ -1010,7 +1017,6 @@ async function startServer() {
 
     const account = accountsByEmail.get(email);
     if (!account || !account.user.active || account.user.accountStatus === 'inactive') {
-      // Never create accounts or reveal whether email exists
       return sendJson(res, 200, {
         ok: true,
         emailSent: true,
@@ -1242,7 +1248,6 @@ async function startServer() {
     const total = subtotal + shippingCost;
     const isPaid = mode === 'pay';
 
-    // Reserve stock for both pending and paid orders; only increment sold when paid
     storeProducts = storeProducts.map((p) => {
       const match = orderItems.find((i) => i.productId === p.id);
       if (!match) return p;
@@ -1362,7 +1367,6 @@ async function startServer() {
       });
     }
 
-    // Restore reserved stock when pending order is cancelled
     storeProducts = storeProducts.map((p) => {
       const match = existing.items.find((i) => i.productId === p.id || i.name === p.name);
       if (!match) return p;
@@ -1483,7 +1487,7 @@ async function startServer() {
       return sendJson(res, 409, { error: 'Este producto ya está registrado' });
     }
 
-    const nowDate = new Date().toISOString().slice(0, 10);
+    const nowDate = getLocalDateIso();
     const baseProd: Product = {
       id: `p_${Date.now()}`,
       name,
@@ -1509,7 +1513,7 @@ async function startServer() {
       updatedAt: nowDate,
     };
 
-    const newProd = resolveProductPricing(baseProd);
+    const newProd = resolveProductPricing(baseProd, nowDate);
     storeProducts = [newProd, ...storeProducts];
     saveStoreToDisk();
     return sendJson(res, 201, {
@@ -1544,20 +1548,20 @@ async function startServer() {
     }
 
     const nextActive = typeof body.active === 'boolean' ? body.active : existing.active;
-    const nextNormalPrice =
-      typeof body.normalPrice === 'number' && Number.isFinite(body.normalPrice) && body.normalPrice > 0
-        ? Math.round(body.normalPrice)
-        : typeof body.price === 'number' && Number.isFinite(body.price) && body.price > 0 && !body.promoType && !existing.promoType
-          ? Math.round(body.price)
-          : existing.normalPrice ?? existing.originalPrice ?? existing.price;
+    const hasExplicitNormalPrice =
+      typeof body.normalPrice === 'number' && Number.isFinite(body.normalPrice) && body.normalPrice > 0;
+    const hasExplicitPrice =
+      typeof body.price === 'number' && Number.isFinite(body.price) && body.price > 0;
 
-    if (
-      typeof body.price === 'number' &&
-      Number.isFinite(body.price) &&
-      body.price <= 0
-    ) {
+    if (typeof body.price === 'number' && Number.isFinite(body.price) && body.price <= 0) {
       return sendJson(res, 400, { error: 'El precio debe ser mayor a cero' });
     }
+
+    const nextNormalPrice = hasExplicitNormalPrice
+      ? Math.round(body.normalPrice as number)
+      : hasExplicitPrice && !body.promoType && !existing.promoType
+        ? Math.round(body.price as number)
+        : existing.normalPrice ?? existing.originalPrice ?? existing.price;
 
     const nextImageUrl =
       typeof body.imageUrl === 'string' && body.imageUrl.trim()
@@ -1577,23 +1581,17 @@ async function startServer() {
       nextAdditionalImageUrls = nextAdditionalImageUrls.filter((u) => u !== nextImageUrl);
     }
 
-    const nextStock =
-      body.stock !== undefined
-        ? Number(body.stock)
-        : existing.stock;
+    const nextStock = body.stock !== undefined ? Number(body.stock) : existing.stock;
     if (!Number.isInteger(nextStock) || nextStock < 0) {
       return sendJson(res, 400, { error: 'El stock debe ser un entero igual o mayor a 0' });
     }
 
     const nextStockMinimo =
-      body.stockMinimo !== undefined
-        ? Number(body.stockMinimo)
-        : existing.stockMinimo ?? 5;
+      body.stockMinimo !== undefined ? Number(body.stockMinimo) : existing.stockMinimo ?? 5;
     if (!Number.isInteger(nextStockMinimo) || nextStockMinimo < 0) {
       return sendJson(res, 400, { error: 'El stock mínimo debe ser un entero igual o mayor a 0' });
     }
 
-    // Promotion validation (HU14)
     let promoType: PromoType | null | undefined = existing.promoType;
     let discountPercent = existing.discountPercent;
     let specialPrice = existing.specialPrice;
@@ -1639,6 +1637,7 @@ async function startServer() {
       });
     }
 
+    const today = getLocalDateIso();
     const updatedRaw: Product = {
       ...existing,
       name: nextName,
@@ -1666,10 +1665,10 @@ async function startServer() {
         body.specs && typeof body.specs === 'object' && !Array.isArray(body.specs)
           ? (body.specs as Record<string, string>)
           : existing.specs,
-      updatedAt: new Date().toISOString().slice(0, 10),
+      updatedAt: today,
     };
 
-    const updated = resolveProductPricing(updatedRaw);
+    const updated = resolveProductPricing(updatedRaw, today);
     storeProducts = storeProducts.map((p) => (p.id === pid ? updated : p));
     saveStoreToDisk();
     return sendJson(res, 200, {
@@ -1700,7 +1699,7 @@ async function startServer() {
       rating,
       comment,
       media: [],
-      createdAt: new Date().toISOString().slice(0, 10),
+      createdAt: getLocalDateIso(),
     };
     storeReviews = [
       newRev,
@@ -1791,6 +1790,3 @@ void startServer().catch((error: unknown) => {
   console.error('Comprueba que MySQL esté encendido, que hayas ejecutado TUKI_BIKES_MYSQL_ES.sql y que backend/.env tenga DB_HOST, DB_USER, DB_PASSWORD y DB_NAME correctos.');
   process.exitCode = 1;
 });
-```[cite: 10]
-
-Guárdalo y avísame cuando estés listo para pasar al **Paso 3 (`backend/src/services/passwordReset.service.ts`)**[cite: 10].
