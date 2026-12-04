@@ -1,1522 +1,1264 @@
-import { useCallback, useEffect, useRef, useState } from "react"
-import { AnimatePresence, LayoutGroup, MotionConfig, motion } from "framer-motion"
+import { useCallback, useEffect, useState } from 'react';
 import type {
-  Product,
-  ProductReview,
   CartItem,
-  User,
   Order,
-  OrderShipping,
   OrderStatus,
-  View,
-} from "./types"
-import { initialProducts, initialOrders } from "./data"
-import {
-  GUEST_CART_STORAGE_KEY,
-  reconcileCartWithAlerts,
-  restoreGuestCart,
-  serializeGuestCart,
-} from "./utils/guestCart"
-import { normalizeUser } from "./utils/normalizeUser"
-import { isValidEmail, EMAIL_FORMAT_ERROR } from "./utils/emailValidation"
-import { initSmoothWheelScroll, smoothScrollToY } from "./utils/smoothScroll"
-import Navbar from "./components/Navbar"
-import CatalogView from "./pages/CatalogView"
-import ProductDetailView from "./pages/ProductDetailView"
-import CartView from "./pages/CartView"
-import CheckoutView from "./pages/CheckoutView"
-import OrderConfirmView from "./pages/OrderConfirmView"
-import LoginView from "./pages/LoginView"
-import RegisterView from "./pages/RegisterView"
-import ForgotPasswordView from "./pages/ForgotPasswordView"
-import ResetPasswordView from "./pages/ResetPasswordView"
-import AccountView from "./pages/AccountView"
-import AdminLayout from "./pages/admin/AdminLayout"
-import DashboardView from "./pages/admin/DashboardView"
-import ProductsAdminView from "./pages/admin/ProductsAdminView"
-import UsersAdminView from "./pages/admin/UsersAdminView"
-import {
-  firebaseSignOut,
-  subscribeToFirebaseAuth,
-  type GoogleAccountProfile,
-} from "./config/firebase"
+  PaymentMethodCode,
+  Product,
+  Review,
+  User,
+} from './types';
+import { INITIAL_ORDERS, INITIAL_PRODUCTS, INITIAL_REVIEWS, INITIAL_USERS } from './data';
+import { isValidEmail } from './utils/emailValidation';
+import { isValidNewPassword, PASSWORD_POLICY_ERROR } from './utils/passwordPolicy';
+import { resolveProductPricing } from './utils/promotions';
+import { smoothScrollToY } from './utils/smoothScroll';
+import Navbar from './components/Navbar';
+import Footer from './components/Footer';
+import HomeView from './components/HomeView';
+import CatalogView from './components/CatalogView';
+import ProductDetailView from './components/ProductDetailView';
+import CartView from './components/CartView';
+import CheckoutView from './components/CheckoutView';
+import OrderConfirmView from './components/OrderConfirmView';
+import AccountView from './components/AccountView';
+import LoginView from './components/LoginView';
+import AdminDashboardView from './components/admin/AdminDashboardView';
+import ProductsAdminView from './components/admin/ProductsAdminView';
+import OrdersAdminView from './components/admin/OrdersAdminView';
+import UsersAdminView from './components/admin/UsersAdminView';
+import InfoPageView, { type InfoPageKey } from './components/InfoPageView';
 
-export type Theme = "dark" | "light"
+export type RouteKey =
+  | 'home'
+  | 'catalog'
+  | 'product-detail'
+  | 'cart'
+  | 'checkout'
+  | 'order-confirm'
+  | 'account'
+  | 'login'
+  | 'admin'
+  | 'admin-products'
+  | 'admin-orders'
+  | 'admin-users'
+  | 'info-about'
+  | 'info-contact'
+  | 'info-shipping'
+  | 'info-returns'
+  | 'info-faq'
+  | 'info-terms'
+  | 'info-privacy';
+
+export type ThemeMode = 'dark' | 'light';
 
 export interface AppState {
-  view: View
-  currentUser: User | null
-  cart: CartItem[]
-  cartAlerts: string[]
-  products: Product[]
-  productReviews: ProductReview[]
-  users: User[]
-  orders: Order[]
-  selectedProductId: string | null
-  lastOrderId: string | null
-  pendingPayOrderId: string | null
-  flashNotice: string | null
-  theme: Theme
-  apiLoading: boolean
-  apiError: string | null
-}
-
-export interface LoginResult {
-  ok: boolean
-  error?: string
-  needsVerification?: boolean
-  email?: string
-}
-
-export interface RegisterPayload {
-  name: string
-  document: string
-  email: string
-  password: string
-  acceptedTerms: boolean
-}
-
-export interface RegisterResult {
-  ok: boolean
-  error?: string
-  status?: number
-  emailSent?: boolean
-}
-
-export interface PasswordResetRequestResult {
-  ok: boolean
-  emailSent?: boolean
-  message?: string
-  error?: string
+  route: RouteKey;
+  selectedProductId: string | null;
+  catalogCategory: string;
+  catalogSearch: string;
+  theme: ThemeMode;
+  currentUser: User | null;
+  users: User[];
+  products: Product[];
+  reviews: Review[];
+  cart: CartItem[];
+  orders: Order[];
+  lastOrderId: string | null;
+  pendingPayOrderId: string | null;
+  loading: boolean;
+  backendOnline: boolean;
 }
 
 export interface ActionResult {
-  ok: boolean
-  error?: string
-  message?: string
+  ok: boolean;
+  error?: string;
+  message?: string;
+  needsVerification?: boolean;
+  email?: string;
 }
 
-export interface OrderActionResult {
-  ok: boolean
-  orderId?: string
-  error?: string
+export interface PlaceOrderInput {
+  method: PaymentMethodCode;
+  shipping: {
+    name: string;
+    email: string;
+    phone: string;
+    city: string;
+    neighborhood?: string;
+    address: string;
+    notes?: string;
+  };
+  mode: 'pay' | 'pending';
+  simulatedResult?: 'approved' | 'declined';
 }
 
 export interface AppActions {
-  navigate: (view: View, productId?: string, options?: { skipScrollTop?: boolean }) => void
-  goBackFromProduct: () => void
-  clearFlashNotice: () => void
-  dismissCartAlerts: () => void
-  login: (email: string, password: string, rememberMe?: boolean) => Promise<LoginResult>
-  loginWithGoogle: (account: GoogleAccountProfile) => Promise<boolean>
-  logout: () => void
-  register: (payload: RegisterPayload) => Promise<RegisterResult>
-  verifyEmail: (email: string, code: string) => Promise<ActionResult>
-  resendVerification: (email: string) => Promise<RegisterResult>
-  requestPasswordReset: (email: string) => Promise<PasswordResetRequestResult>
-  resetPassword: (tokenOrCode: string, password: string, email?: string) => Promise<boolean>
-  addToCart: (p: Product, q?: number) => { ok: boolean; error?: string }
-  removeFromCart: (id: string) => void
-  updateCartQuantity: (id: string, q: number) => { ok: boolean; error?: string }
-  placeOrder: (params: {
-    method: string
-    shipping: OrderShipping
-    mode?: "pay" | "pending"
-    simulatedResult?: "approved" | "declined"
-  }) => Promise<OrderActionResult>
-  startPayPendingOrder: (orderId: string) => void
+  navigate: (route: RouteKey, productId?: string | null) => void;
+  openCatalogWith: (opts: { category?: string; search?: string }) => void;
+  toggleTheme: () => void;
+  login: (email: string, password: string) => Promise<ActionResult>;
+  loginWithGoogle: (profile: { name: string; email: string }) => Promise<ActionResult>;
+  register: (data: {
+    name: string;
+    email: string;
+    document?: string;
+    password: string;
+  }) => Promise<ActionResult>;
+  verifyEmail: (email: string, code: string) => Promise<ActionResult>;
+  resendVerificationCode: (email: string) => Promise<ActionResult>;
+  requestPasswordReset: (email: string) => Promise<ActionResult>;
+  confirmPasswordReset: (
+    code: string,
+    newPassword: string,
+    email?: string,
+  ) => Promise<ActionResult>;
+  logout: () => Promise<void>;
+  updateProfile: (data: {
+    name: string;
+    email: string;
+    document?: string;
+  }) => Promise<ActionResult>;
+  changePassword: (currentPassword: string, newPassword: string) => Promise<ActionResult>;
+  addToCart: (productId: string, quantity?: number) => Promise<ActionResult>;
+  updateCartQuantity: (productId: string, quantity: number) => Promise<ActionResult>;
+  removeFromCart: (productId: string) => Promise<ActionResult>;
+  clearCart: () => Promise<ActionResult>;
+  placeOrder: (input: PlaceOrderInput) => Promise<ActionResult>;
   payPendingOrder: (
     orderId: string,
-    method: string,
-    simulatedResult?: "approved" | "declined",
-  ) => Promise<OrderActionResult>
-  cancelPendingOrder: (orderId: string) => Promise<ActionResult>
-  updateOrderStatus: (orderId: string, status: OrderStatus) => Promise<ActionResult>
-  addProduct: (p: Omit<Product, "id" | "sold" | "rating" | "reviews">) => Promise<ActionResult>
-  updateProduct: (id: string, u: Partial<Product> & { strictActiveTarget?: boolean }) => Promise<ActionResult>
-  addProductReview: (r: Omit<ProductReview, "id" | "createdAt">) => Promise<boolean>
-  toggleProductActive: (id: string) => Promise<ActionResult>
-  updateUser: (id: string, u: Partial<User>) => Promise<ActionResult>
-  refreshAdminUsers: () => Promise<boolean>
-  updateProfile: (name: string, email: string, document?: string) => Promise<ActionResult>
-  changePassword: (currentPassword: string, newPassword: string) => Promise<boolean>
-  submitContact: (name: string, email: string, message: string) => Promise<ActionResult>
-  toggleTheme: () => void
+    method: PaymentMethodCode,
+    simulatedResult?: 'approved' | 'declined',
+  ) => Promise<ActionResult>;
+  cancelOrder: (orderId: string) => Promise<ActionResult>;
+  startPayPendingOrder: (orderId: string) => void;
+  addReview: (
+    productId: string,
+    rating: number,
+    comment: string,
+    media?: string[],
+  ) => Promise<ActionResult>;
+  addProduct: (data: Partial<Product>) => Promise<ActionResult>;
+  updateProduct: (productId: string, patch: Partial<Product>) => Promise<ActionResult>;
+  toggleProductActive: (productId: string) => Promise<ActionResult>;
+  updateOrderStatus: (orderId: string, status: OrderStatus) => Promise<ActionResult>;
+  toggleUserActive: (userId: string) => Promise<ActionResult>;
+  updateUserRole: (userId: string, role: 'admin' | 'customer') => Promise<ActionResult>;
+  refreshBootstrap: () => Promise<void>;
 }
 
-const SESSION_TOKEN_STORAGE_KEY = "tuki-session-token"
-const LEGACY_LOCAL_ACCOUNTS_KEY = "tuki-accounts-v1"
-const REALTIME_CHANNEL_NAME = "tuki-realtime-sync"
-const REALTIME_STORAGE_PULSE_KEY = "tuki-sync-pulse"
+const SESSION_TOKEN_KEY = 'tuki_session_token_v1';
+const GUEST_CART_KEY = 'tuki_guest_cart_v1';
+const THEME_KEY = 'tuki_theme_v1';
 
-const readSessionToken = (): string => {
+function readStoredToken(): string {
   try {
-    return localStorage.getItem(SESSION_TOKEN_STORAGE_KEY) || sessionStorage.getItem(SESSION_TOKEN_STORAGE_KEY) || ""
+    return localStorage.getItem(SESSION_TOKEN_KEY) || '';
   } catch {
-    return ""
+    return '';
   }
 }
 
-const writeSessionToken = (token: string | null | undefined, rememberMe = true) => {
+function writeStoredToken(token: string) {
   try {
-    if (token && token.trim()) {
-      if (rememberMe) {
-        localStorage.setItem(SESSION_TOKEN_STORAGE_KEY, token.trim())
-        sessionStorage.removeItem(SESSION_TOKEN_STORAGE_KEY)
-      } else {
-        sessionStorage.setItem(SESSION_TOKEN_STORAGE_KEY, token.trim())
-        localStorage.removeItem(SESSION_TOKEN_STORAGE_KEY)
-      }
-    } else if (token === null) {
-      localStorage.removeItem(SESSION_TOKEN_STORAGE_KEY)
-      sessionStorage.removeItem(SESSION_TOKEN_STORAGE_KEY)
+    if (token) {
+      localStorage.setItem(SESSION_TOKEN_KEY, token);
+    } else {
+      localStorage.removeItem(SESSION_TOKEN_KEY);
     }
   } catch {
-    // Ignore storage errors
+    // ignore storage errors
   }
 }
 
-const purgeLegacyLocalAccounts = () => {
+function readGuestCart(): CartItem[] {
   try {
-    localStorage.removeItem(LEGACY_LOCAL_ACCOUNTS_KEY)
+    const raw = localStorage.getItem(GUEST_CART_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
   } catch {
-    // Ignore storage errors
+    return [];
   }
 }
 
-const readStoredGuestCart = () => {
+function writeGuestCart(items: CartItem[]) {
   try {
-    return localStorage.getItem(GUEST_CART_STORAGE_KEY)
+    localStorage.setItem(GUEST_CART_KEY, JSON.stringify(items));
   } catch {
-    return null
+    // ignore storage errors
   }
 }
 
-const readGuestCart = (products: Product[]) =>
-  restoreGuestCart(products, readStoredGuestCart())
-
-const writeGuestCart = (cart: CartItem[]) => {
+function readInitialTheme(): ThemeMode {
   try {
-    localStorage.setItem(GUEST_CART_STORAGE_KEY, serializeGuestCart(cart))
+    const saved = localStorage.getItem(THEME_KEY);
+    if (saved === 'light' || saved === 'dark') return saved;
   } catch {
-    // Ignore storage errors
+    // ignore
   }
+  return 'dark';
 }
 
-const clearGuestCart = () => {
-  try {
-    localStorage.removeItem(GUEST_CART_STORAGE_KEY)
-  } catch {
-    // Ignore storage errors
-  }
-}
+function mergeProductPatch(base: Product, patch: Partial<Product>): Product {
+  const next: Product = {
+    ...base,
+    ...patch,
+  };
 
-function readPasswordResetToken() {
-  const match = window.location.hash.match(
-    /^#reset-password\/([A-Za-z0-9_-]{1,128})$/,
-  )
-  if (!match) return null
-  window.history.replaceState(
-    window.history.state,
-    "",
-    `${window.location.pathname}${window.location.search}`,
-  )
-  return match[1]
-}
-
-const VIEW_ORDER: Record<View, number> = {
-  catalog: 0,
-  "product-detail": 1,
-  cart: 2,
-  checkout: 3,
-  "order-confirm": 4,
-  account: 2,
-  login: 2,
-  register: 3,
-  "forgot-password": 3,
-  "reset-password": 4,
-  "admin-dashboard": 5,
-  "admin-products": 6,
-  "admin-users": 7,
-}
-
-const VIEW_LAYOUT_VARIANTS = {
-  initial: (dir: number) => ({
-    opacity: 0,
-    x: dir >= 0 ? 44 : -44,
-    y: 10,
-  }),
-  animate: {
-    opacity: 1,
-    x: 0,
-    y: 0,
-  },
-  exit: (dir: number) => ({
-    opacity: 0,
-    x: dir >= 0 ? -32 : 32,
-    y: -8,
-  }),
-}
-
-export default function App() {
-  const [resetToken, setResetToken] = useState<string | null>(() =>
-    readPasswordResetToken(),
-  )
-  const [view, setView] = useState<View>(() =>
-    resetToken ? "reset-password" : "catalog",
-  )
-  const [navDirection, setNavDirection] = useState<number>(1)
-  const viewRef = useRef<View>(view)
-  viewRef.current = view
-
-  const [currentUser, setCurrentUser] = useState<User | null>(() => {
-    try {
-      const stored = localStorage.getItem("tuki-current-user")
-      if (stored) {
-        return normalizeUser(JSON.parse(stored))
-      }
-    } catch {
-      // Ignore storage errors
-    }
-    return null
-  })
-  const currentUserRef = useRef(currentUser)
-  const [cart, setCart] = useState<CartItem[]>(() =>
-    readGuestCart(initialProducts),
-  )
-  const cartRef = useRef(cart)
-  const [cartAlerts, setCartAlerts] = useState<string[]>([])
-  const [products, setProducts] = useState<Product[]>(initialProducts)
-  const [productReviews, setProductReviews] = useState<ProductReview[]>([])
-  const [users, setUsers] = useState<User[]>([])
-  const [orders, setOrders] = useState<Order[]>(initialOrders)
-  const [selectedProductId, setSelectedProductId] = useState<string | null>(
-    null,
-  )
-  const [lastOrderId, setLastOrderId] = useState<string | null>(null)
-  const [pendingPayOrderId, setPendingPayOrderId] = useState<string | null>(null)
-  const [flashNotice, setFlashNotice] = useState<string | null>(null)
-  const [apiLoading, setApiLoading] = useState(true)
-  const [apiError, setApiError] = useState<string | null>(null)
-  const [theme, setTheme] = useState<Theme>(() =>
-    localStorage.getItem("tuki-theme") === "light" ? "light" : "dark",
-  )
-  const history = useRef<{ view: View; productId: string | null }[]>([])
-  const realtimeChannelRef = useRef<BroadcastChannel | null>(null)
-  const syncInFlightRef = useRef(false)
-
-  const notifyRealtimeChange = useCallback((topic = "all") => {
-    try {
-      realtimeChannelRef.current?.postMessage({
-        topic,
-        ts: Date.now(),
-      })
-    } catch {
-      // Ignore BroadcastChannel errors
-    }
-    try {
-      localStorage.setItem(REALTIME_STORAGE_PULSE_KEY, `${topic}:${Date.now()}`)
-    } catch {
-      // Ignore storage errors
-    }
-  }, [])
-
-  const buildAuthHeaders = useCallback(
-    (extra?: Record<string, string>): Record<string, string> => {
-      const headers: Record<string, string> = { ...(extra || {}) }
-      const token = readSessionToken()
-      if (token) {
-        headers["Authorization"] = `Bearer ${token}`
-        headers["X-Session-Token"] = token
-      }
-      return headers
-    },
-    [],
-  )
-
-  const setCartState = (nextCart: CartItem[]) => {
-    const safeCart = Array.isArray(nextCart) ? nextCart : []
-    cartRef.current = safeCart
-    setCart(safeCart)
-  }
-
-  const setCurrentUserState = (
-    nextUser: User | null | ((previous: User | null) => User | null),
-  ) => {
-    const rawUser =
-      typeof nextUser === "function" ? nextUser(currentUserRef.current) : nextUser
-    const resolvedUser = rawUser ? normalizeUser(rawUser) : null
-    currentUserRef.current = resolvedUser
-    setCurrentUser(resolvedUser)
-    try {
-      if (resolvedUser) {
-        localStorage.setItem("tuki-current-user", JSON.stringify(resolvedUser))
-      } else {
-        localStorage.removeItem("tuki-current-user")
-      }
-    } catch {
-      // Ignore storage errors
+  if ('promoType' in patch) {
+    next.promoType = patch.promoType ?? null;
+    if (patch.promoType === null) {
+      next.discountPercent = undefined;
+      next.specialPrice = undefined;
+      next.promoStartDate = undefined;
+      next.promoEndDate = undefined;
+      next.originalPrice = undefined;
     }
   }
 
-  const refreshAdminUsers = useCallback(async (): Promise<boolean> => {
-    if (currentUserRef.current?.role !== "admin") return false
-    try {
-      purgeLegacyLocalAccounts()
-      const response = await fetch("/api/admin/users", {
-        method: "GET",
-        credentials: "same-origin",
-        cache: "no-store",
-        headers: buildAuthHeaders({ Accept: "application/json" }),
-      })
-      if (!response.ok) return false
-      const data = await response.json().catch(() => null)
-      if (data && Array.isArray(data.users)) {
-        const normalizedList = data.users.map((u: unknown) => normalizeUser(u))
-        setUsers(normalizedList)
-        return true
-      }
-      return false
-    } catch {
-      return false
-    }
-  }, [buildAuthHeaders])
+  return next;
+}
 
-  const syncRealtimeState = useCallback(async () => {
-    if (syncInFlightRef.current) return
-    syncInFlightRef.current = true
-    try {
-      purgeLegacyLocalAccounts()
-      const isAdminUser = currentUserRef.current?.role === "admin"
+const ADMIN_ONLY_ROUTES: RouteKey[] = [
+  'admin',
+  'admin-products',
+  'admin-orders',
+  'admin-users',
+];
 
-      const [bootstrapRes, adminUsersRes, adminOrdersRes] = await Promise.all([
-        fetch("/api/bootstrap", {
-          method: "GET",
-          credentials: "same-origin",
-          cache: "no-store",
-          headers: buildAuthHeaders({ Accept: "application/json" }),
-        }).catch(() => null),
-        isAdminUser
-          ? fetch("/api/admin/users", {
-              method: "GET",
-              credentials: "same-origin",
-              cache: "no-store",
-              headers: buildAuthHeaders({ Accept: "application/json" }),
-            }).catch(() => null)
-          : Promise.resolve(null),
-        isAdminUser
-          ? fetch("/api/admin/orders", {
-              method: "GET",
-              credentials: "same-origin",
-              cache: "no-store",
-              headers: buildAuthHeaders({ Accept: "application/json" }),
-            }).catch(() => null)
-          : Promise.resolve(null),
-      ])
+export function App() {
+  const [route, setRoute] = useState<RouteKey>('home');
+  const [selectedProductId, setSelectedProductId] = useState<string | null>(null);
+  const [catalogCategory, setCatalogCategory] = useState<string>('all');
+  const [catalogSearch, setCatalogSearch] = useState<string>('');
+  const [theme, setTheme] = useState<ThemeMode>(readInitialTheme);
 
-      if (bootstrapRes && bootstrapRes.ok) {
-        const data = await bootstrapRes.json().catch(() => null)
-        if (data) {
-          if (Array.isArray(data.products) && data.products.length > 0) {
-            const nextProducts: Product[] = data.products
-            setProducts(nextProducts)
-            if (cartRef.current.length > 0) {
-              const { cart: reconciled, alerts } = reconcileCartWithAlerts(
-                nextProducts,
-                cartRef.current,
-                [],
-              )
-              if (alerts.length > 0) {
-                setCartAlerts((prev) => Array.from(new Set([...prev, ...alerts])))
-              }
-              if (JSON.stringify(reconciled) !== JSON.stringify(cartRef.current)) {
-                setCartState(reconciled)
-                writeGuestCart(reconciled)
-              }
-            }
-          }
-          if (Array.isArray(data.reviews)) {
-            setProductReviews(data.reviews)
-          }
-          if (Array.isArray(data.orders)) {
-            setOrders(data.orders)
-          }
-          if (Array.isArray(data.users) && data.users.length > 0) {
-            setUsers(data.users.map((u: unknown) => normalizeUser(u)))
-          }
-          if (data.currentUser) {
-            const user = normalizeUser(data.currentUser)
-            setCurrentUserState(user)
-            if (viewRef.current.startsWith("admin-") && user.role !== "admin") {
-              setView("catalog")
-            }
-          } else if (currentUserRef.current) {
-            writeSessionToken(null)
-            setCurrentUserState(null)
-            if (viewRef.current.startsWith("admin-") || viewRef.current === "account") {
-              setView("catalog")
-            }
-          }
-        }
-      }
-
-      if (adminUsersRes && adminUsersRes.ok) {
-        const uData = await adminUsersRes.json().catch(() => null)
-        if (uData && Array.isArray(uData.users)) {
-          setUsers(uData.users.map((u: unknown) => normalizeUser(u)))
-        }
-      }
-
-      if (adminOrdersRes && adminOrdersRes.ok) {
-        const oData = await adminOrdersRes.json().catch(() => null)
-        if (oData && Array.isArray(oData.orders)) {
-          setOrders(oData.orders)
-        }
-      }
-    } finally {
-      syncInFlightRef.current = false
-    }
-  }, [buildAuthHeaders])
-
-  const refresh = useCallback(async () => {
-    setApiLoading(true)
-    try {
-      purgeLegacyLocalAccounts()
-      const bootstrapRes = await fetch("/api/bootstrap", {
-        method: "GET",
-        credentials: "same-origin",
-        cache: "no-store",
-        headers: buildAuthHeaders({ Accept: "application/json" }),
-      }).catch(() => null)
-
-      if (bootstrapRes && bootstrapRes.ok) {
-        const data = await bootstrapRes.json().catch(() => null)
-        if (data) {
-          const nextProducts =
-            Array.isArray(data.products) && data.products.length > 0
-              ? data.products
-              : initialProducts
-          setProducts(nextProducts)
-          if (Array.isArray(data.users) && data.users.length > 0) {
-            setUsers(data.users.map((u: unknown) => normalizeUser(u)))
-          }
-          const guestCart = restoreGuestCart(nextProducts, readStoredGuestCart())
-          if (data.currentUser) {
-            const user = normalizeUser(data.currentUser)
-            setCurrentUserState(user)
-            const { cart: merged, alerts } = reconcileCartWithAlerts(
-              nextProducts,
-              Array.isArray(data.cart) ? data.cart : [],
-              guestCart,
-            )
-            setCartState(merged)
-            if (alerts.length > 0) setCartAlerts(alerts)
-            clearGuestCart()
-            if (user.role === "admin") {
-              await refreshAdminUsers()
-            }
-          } else {
-            setCurrentUserState(null)
-            setCartState(guestCart)
-            writeGuestCart(guestCart)
-          }
-          if (Array.isArray(data.reviews)) setProductReviews(data.reviews)
-          if (Array.isArray(data.orders)) setOrders(data.orders)
-        }
-      } else {
-        setProducts(initialProducts)
-        const guestCart = restoreGuestCart(initialProducts, readStoredGuestCart())
-        setCartState(guestCart)
-        writeGuestCart(guestCart)
-      }
-    } finally {
-      setApiLoading(false)
-    }
-  }, [buildAuthHeaders, refreshAdminUsers])
+  const [currentUser, setCurrentUser] = useState<User | null>(null);
+  const [users, setUsers] = useState<User[]>(INITIAL_USERS);
+  const [products, setProducts] = useState<Product[]>(INITIAL_PRODUCTS);
+  const [reviews, setReviews] = useState<Review[]>(INITIAL_REVIEWS);
+  const [cart, setCart] = useState<CartItem[]>(() => readGuestCart());
+  const [orders, setOrders] = useState<Order[]>(INITIAL_ORDERS);
+  const [lastOrderId, setLastOrderId] = useState<string | null>(null);
+  const [pendingPayOrderId, setPendingPayOrderId] = useState<string | null>(null);
+  const [loading, setLoading] = useState<boolean>(true);
+  const [backendOnline, setBackendOnline] = useState<boolean>(false);
+  const [sessionToken, setSessionToken] = useState<string>(() => readStoredToken());
 
   useEffect(() => {
-    const cleanupWheel = initSmoothWheelScroll()
-    void refresh()
-    const unsubscribe = subscribeToFirebaseAuth((fbUser) => {
-      if (fbUser && fbUser.email && !currentUserRef.current) {
-        const cleanEmail = fbUser.email.trim().toLowerCase()
-        const cleanName =
-          fbUser.displayName?.trim() ||
-          cleanEmail.split("@")[0] ||
-          "Usuario Google"
-        void fetch("/api/auth/google", {
-          method: "POST",
-          credentials: "same-origin",
-          headers: buildAuthHeaders({ "Content-Type": "application/json" }),
+    const root = document.documentElement;
+    if (theme === 'light') {
+      root.classList.add('theme-light');
+      root.classList.remove('dark');
+    } else {
+      root.classList.remove('theme-light');
+      root.classList.add('dark');
+    }
+    try {
+      localStorage.setItem(THEME_KEY, theme);
+    } catch {
+      // ignore
+    }
+  }, [theme]);
+
+  useEffect(() => {
+    if (!currentUser) {
+      writeGuestCart(cart);
+    }
+  }, [cart, currentUser]);
+
+  useEffect(() => {
+    if (ADMIN_ONLY_ROUTES.includes(route) && currentUser?.role !== 'admin') {
+      setRoute(currentUser ? 'account' : 'login');
+    }
+  }, [route, currentUser]);
+
+  const apiFetch = useCallback(
+    async (path: string, init: RequestInit = {}, overrideToken?: string) => {
+      const headers = new Headers(init.headers || {});
+      if (init.body && !headers.has('Content-Type')) {
+        headers.set('Content-Type', 'application/json');
+      }
+      const tokenToUse = overrideToken !== undefined ? overrideToken : sessionToken;
+      if (tokenToUse) {
+        headers.set('Authorization', `Bearer ${tokenToUse}`);
+      }
+      return fetch(path, {
+        ...init,
+        headers,
+        credentials: 'include',
+      });
+    },
+    [sessionToken],
+  );
+
+  const persistSessionToken = useCallback((token?: string) => {
+    if (typeof token === 'string' && token.trim()) {
+      const clean = token.trim();
+      setSessionToken(clean);
+      writeStoredToken(clean);
+    }
+  }, []);
+
+  const refreshBootstrap = useCallback(async () => {
+    setLoading(true);
+    try {
+      const res = await apiFetch('/api/bootstrap');
+      if (!res.ok) {
+        setBackendOnline(false);
+        setLoading(false);
+        return;
+      }
+      const data = await res.json();
+      setBackendOnline(true);
+
+      if (Array.isArray(data.products) && data.products.length > 0) {
+        setProducts(data.products);
+      }
+      if (Array.isArray(data.reviews)) {
+        setReviews(data.reviews);
+      }
+      if (data.currentUser) {
+        setCurrentUser(data.currentUser);
+        if (Array.isArray(data.cart)) {
+          setCart(data.cart);
+        }
+        if (Array.isArray(data.orders)) {
+          setOrders(data.orders);
+        }
+      } else {
+        setCurrentUser(null);
+        setCart(readGuestCart());
+      }
+      if (Array.isArray(data.users)) {
+        setUsers(data.users);
+      }
+    } catch {
+      setBackendOnline(false);
+    } finally {
+      setLoading(false);
+    }
+  }, [apiFetch]);
+
+  useEffect(() => {
+    void refreshBootstrap();
+  }, [refreshBootstrap]);
+
+  const navigate = useCallback((nextRoute: RouteKey, productId?: string | null) => {
+    if (productId !== undefined) {
+      setSelectedProductId(productId);
+    }
+    if (nextRoute !== 'checkout') {
+      setPendingPayOrderId(null);
+    }
+    setRoute(nextRoute);
+    smoothScrollToY(0, 560);
+  }, []);
+
+  const openCatalogWith = useCallback((opts: { category?: string; search?: string }) => {
+    if (opts.category !== undefined) setCatalogCategory(opts.category || 'all');
+    if (opts.search !== undefined) setCatalogSearch(opts.search);
+    setRoute('catalog');
+    smoothScrollToY(0, 560);
+  }, []);
+
+  const toggleTheme = useCallback(() => {
+    setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'));
+  }, []);
+
+  const syncGuestCartToServer = useCallback(
+    async (token?: string) => {
+      const guestItems = readGuestCart();
+      if (!guestItems.length) return;
+      for (const item of guestItems) {
+        try {
+          await apiFetch(
+            '/api/cart',
+            {
+              method: 'POST',
+              body: JSON.stringify({
+                productId: item.product.id,
+                quantity: item.quantity,
+              }),
+            },
+            token,
+          );
+        } catch {
+          // ignore item sync error
+        }
+      }
+      writeGuestCart([]);
+    },
+    [apiFetch],
+  );
+
+  const login = useCallback(
+    async (email: string, password: string): Promise<ActionResult> => {
+      const cleanEmail = email.trim().toLowerCase();
+      if (!isValidEmail(cleanEmail) || !password) {
+        return { ok: false, error: 'Ingresa un correo y contraseña válidos.' };
+      }
+      try {
+        const res = await apiFetch('/api/auth/login', {
+          method: 'POST',
+          body: JSON.stringify({ email: cleanEmail, password }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          return {
+            ok: false,
+            error: data.error || 'Credenciales inválidas.',
+            needsVerification: Boolean(data.needsVerification),
+            email: data.email || cleanEmail,
+          };
+        }
+        const token = typeof data.sessionToken === 'string' ? data.sessionToken : '';
+        if (token) persistSessionToken(token);
+        if (data.user) setCurrentUser(data.user);
+        if (Array.isArray(data.users)) setUsers(data.users);
+        await syncGuestCartToServer(token || undefined);
+        await refreshBootstrap();
+        return { ok: true };
+      } catch {
+        return { ok: false, error: 'No se pudo conectar con el servidor.' };
+      }
+    },
+    [apiFetch, persistSessionToken, refreshBootstrap, syncGuestCartToServer],
+  );
+
+  const loginWithGoogle = useCallback(
+    async (profile: { name: string; email: string }): Promise<ActionResult> => {
+      const cleanEmail = profile.email.trim().toLowerCase();
+      if (!isValidEmail(cleanEmail)) {
+        return { ok: false, error: 'Correo de Google no válido.' };
+      }
+      try {
+        const res = await apiFetch('/api/auth/google', {
+          method: 'POST',
           body: JSON.stringify({
-            uid: fbUser.uid,
-            name: cleanName,
+            name: profile.name.trim(),
             email: cleanEmail,
           }),
-        })
-          .then(async (res) => {
-            if (!res.ok) return
-            const data = await res.json().catch(() => null)
-            if (data?.sessionToken) {
-              writeSessionToken(data.sessionToken, true)
-            }
-            if (data?.user) {
-              const user = normalizeUser(data.user)
-              setCurrentUserState(user)
-              await refresh()
-              notifyRealtimeChange("auth")
-            }
-          })
-          .catch(() => null)
-      }
-    })
-    return () => {
-      cleanupWheel()
-      unsubscribe()
-    }
-  }, [buildAuthHeaders, notifyRealtimeChange, refresh])
-
-  useEffect(() => {
-    let channel: BroadcastChannel | null = null
-    try {
-      if (typeof BroadcastChannel !== "undefined") {
-        channel = new BroadcastChannel(REALTIME_CHANNEL_NAME)
-        realtimeChannelRef.current = channel
-        channel.onmessage = () => {
-          void syncRealtimeState()
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          return { ok: false, error: data.error || 'No se pudo iniciar sesión con Google.' };
         }
-      }
-    } catch {
-      // BroadcastChannel not supported
-    }
-
-    const onStorage = (event: StorageEvent) => {
-      if (
-        event.key === REALTIME_STORAGE_PULSE_KEY ||
-        event.key === SESSION_TOKEN_STORAGE_KEY ||
-        event.key === "tuki-current-user"
-      ) {
-        void syncRealtimeState()
-      }
-    }
-
-    const onFocusOrVisible = () => {
-      if (document.visibilityState === "visible") {
-        void syncRealtimeState()
-      }
-    }
-
-    const interval = window.setInterval(() => {
-      if (document.visibilityState === "visible") {
-        void syncRealtimeState()
-      }
-    }, 3000)
-
-    window.addEventListener("storage", onStorage)
-    window.addEventListener("focus", onFocusOrVisible)
-    document.addEventListener("visibilitychange", onFocusOrVisible)
-
-    return () => {
-      window.clearInterval(interval)
-      window.removeEventListener("storage", onStorage)
-      window.removeEventListener("focus", onFocusOrVisible)
-      document.removeEventListener("visibilitychange", onFocusOrVisible)
-      try {
-        channel?.close()
+        const token = typeof data.sessionToken === 'string' ? data.sessionToken : '';
+        if (token) persistSessionToken(token);
+        if (data.user) setCurrentUser(data.user);
+        if (Array.isArray(data.users)) setUsers(data.users);
+        await syncGuestCartToServer(token || undefined);
+        await refreshBootstrap();
+        return { ok: true };
       } catch {
-        // Ignore
+        return { ok: false, error: 'No se pudo conectar con el servidor.' };
       }
-      realtimeChannelRef.current = null
-    }
-  }, [syncRealtimeState])
+    },
+    [apiFetch, persistSessionToken, refreshBootstrap, syncGuestCartToServer],
+  );
 
-  useEffect(() => {
-    document.documentElement.dataset.theme = theme
-    localStorage.setItem("tuki-theme", theme)
-  }, [theme])
-
-  const transitionToView = (nextView: View) => {
-    const currentRank = VIEW_ORDER[viewRef.current] ?? 0
-    const nextRank = VIEW_ORDER[nextView] ?? 0
-    setNavDirection(nextRank >= currentRank ? 1 : -1)
-    setView(nextView)
-  }
-
-  const navigate = (
-    nextView: View,
-    productId?: string,
-    options?: { skipScrollTop?: boolean },
-  ) => {
-    const latestUser = currentUserRef.current
-    if (nextView === "checkout" && !latestUser) {
-      localStorage.setItem("tuki-auth-return", "checkout")
-      transitionToView("login")
-      smoothScrollToY(0, 520)
-      return
-    }
-    if (nextView.startsWith("admin-") && latestUser?.role !== "admin") {
-      transitionToView(latestUser ? "catalog" : "login")
-      return
-    }
-    if (nextView === "account" && !latestUser) {
-      transitionToView("login")
-      return
-    }
-    if (nextView !== "checkout") {
-      setPendingPayOrderId(null)
-    }
-    if (nextView.startsWith("admin-")) {
-      void refreshAdminUsers()
-      void syncRealtimeState()
-    }
-    if (nextView === "product-detail" && productId) {
-      history.current.push({ view, productId: selectedProductId })
-      setSelectedProductId(productId)
-    }
-    transitionToView(nextView)
-    if (!options?.skipScrollTop) {
-      smoothScrollToY(0, 520)
-    }
-  }
-
-  const goBackFromProduct = () => {
-    const previous = history.current.pop()
-    setNavDirection(-1)
-    setView(previous?.view || "catalog")
-    setSelectedProductId(previous?.productId || null)
-    smoothScrollToY(0, 520)
-  }
-
-  const login = async (
-    email: string,
-    password: string,
-    rememberMe = true,
-  ): Promise<LoginResult> => {
-    const cleanEmail = email.trim().toLowerCase()
-    try {
-      const response = await fetch("/api/auth/login", {
-        method: "POST",
-        credentials: "same-origin",
-        headers: buildAuthHeaders({ "Content-Type": "application/json" }),
-        body: JSON.stringify({ email: cleanEmail, password, rememberMe }),
-      })
-      const data = await response.json().catch(() => null)
-      if (response.ok && data?.user) {
-        if (data.sessionToken) {
-          writeSessionToken(data.sessionToken, rememberMe)
-        }
-        const user = normalizeUser(data.user)
-        setCurrentUserState(user)
-        setApiError(null)
-        setFlashNotice(null)
-        await refresh()
-        notifyRealtimeChange("auth")
-        return { ok: true }
+  const register = useCallback(
+    async (dataInput: {
+      name: string;
+      email: string;
+      document?: string;
+      password: string;
+    }): Promise<ActionResult> => {
+      const cleanName = dataInput.name.trim();
+      const cleanEmail = dataInput.email.trim().toLowerCase();
+      const cleanDoc = (dataInput.document || '').replace(/\D/g, '');
+      if (cleanName.length < 2) {
+        return { ok: false, error: 'Ingresa tu nombre completo.' };
       }
-      return {
-        ok: false,
-        error: data?.error || "Correo o contraseña incorrectos",
-        needsVerification: data?.needsVerification === true,
-        email: typeof data?.email === "string" ? data.email : cleanEmail,
+      if (!isValidEmail(cleanEmail)) {
+        return { ok: false, error: 'Ingresa un correo electrónico válido.' };
       }
-    } catch {
-      return {
-        ok: false,
-        error: "No se pudo conectar con el servidor. Verifica tu conexión.",
+      if (!isValidNewPassword(dataInput.password)) {
+        return { ok: false, error: PASSWORD_POLICY_ERROR };
       }
-    }
-  }
-
-  const register = async (payload: RegisterPayload): Promise<RegisterResult> => {
-    const cleanName = payload.name.trim()
-    const cleanEmail = payload.email.trim().toLowerCase()
-    const cleanDoc = payload.document.replace(/\D/g, "")
-    if (!isValidEmail(cleanEmail)) {
-      return { ok: false, error: EMAIL_FORMAT_ERROR, status: 400 }
-    }
-    try {
-      const response = await fetch("/api/auth/register", {
-        method: "POST",
-        credentials: "same-origin",
-        headers: buildAuthHeaders({ "Content-Type": "application/json" }),
-        body: JSON.stringify({
-          name: cleanName,
-          document: cleanDoc,
-          email: cleanEmail,
-          password: payload.password,
-          acceptedTerms: payload.acceptedTerms,
-        }),
-      })
-      const data = await response.json().catch(() => null)
-      if (response.ok && data?.emailSent === true) {
-        setApiError(null)
-        return {
-          ok: true,
-          emailSent: true,
-        }
-      }
-      return {
-        ok: false,
-        error:
-          data?.error ||
-          "No pudimos enviar el código de verificación a tu correo. Inténtalo de nuevo.",
-        status: response.status,
-      }
-    } catch {
-      return {
-        ok: false,
-        error: "No se pudo conectar con el servidor.",
-        status: 503,
-      }
-    }
-  }
-
-  const verifyEmail = async (email: string, code: string): Promise<ActionResult> => {
-    try {
-      const res = await fetch("/api/auth/verify-email", {
-        method: "POST",
-        credentials: "same-origin",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email: email.trim().toLowerCase(), code: code.trim() }),
-      })
-      const data = await res.json().catch(() => null)
-      if (res.ok) {
-        setFlashNotice("Cuenta verificada correctamente. Ya puedes iniciar sesión.")
-        return { ok: true, message: data?.message }
-      }
-      return { ok: false, error: data?.error || "Código inválido o expirado." }
-    } catch {
-      return { ok: false, error: "Error de conexión al verificar el correo." }
-    }
-  }
-
-  const resendVerification = async (email: string): Promise<RegisterResult> => {
-    try {
-      const res = await fetch("/api/auth/resend-verification", {
-        method: "POST",
-        credentials: "same-origin",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email: email.trim().toLowerCase() }),
-      })
-      const data = await res.json().catch(() => null)
-      if (res.ok && data?.emailSent === true) {
-        return {
-          ok: true,
-          emailSent: true,
-        }
-      }
-      return {
-        ok: false,
-        error:
-          data?.error ||
-          "No pudimos reenviar el código de verificación a tu correo.",
-      }
-    } catch {
-      return { ok: false, error: "Error de conexión al reenviar el código." }
-    }
-  }
-
-  const requestPasswordReset = async (
-    email: string,
-  ): Promise<PasswordResetRequestResult> => {
-    const cleanEmail = email.trim().toLowerCase()
-    try {
-      const response = await fetch("/api/auth/password-reset/request", {
-        method: "POST",
-        credentials: "same-origin",
-        headers: buildAuthHeaders({ "Content-Type": "application/json" }),
-        body: JSON.stringify({ email: cleanEmail }),
-      })
-      const data = await response.json().catch(() => ({}))
-      if (response.ok && data?.ok) {
-        return {
-          ok: true,
-          emailSent: data.emailSent === true,
-          message: data.message,
-        }
-      }
-      return {
-        ok: false,
-        error: data?.error || "No pudimos procesar la solicitud.",
-      }
-    } catch {
-      return {
-        ok: false,
-        error: "No pudimos conectar con el servidor. Inténtalo de nuevo.",
-      }
-    }
-  }
-
-  const resetPassword = async (
-    tokenOrCode: string,
-    password: string,
-    email?: string,
-  ) => {
-    const cleanEmail = email?.trim().toLowerCase() || ""
-    try {
-      const response = await fetch("/api/auth/password-reset/confirm", {
-        method: "POST",
-        credentials: "same-origin",
-        headers: buildAuthHeaders({ "Content-Type": "application/json" }),
-        body: JSON.stringify({
-          email: cleanEmail,
-          code: tokenOrCode.trim(),
-          token: tokenOrCode.trim(),
-          password,
-        }),
-      })
-      if (response.ok) {
-        setResetToken(null)
-        writeSessionToken(null)
-        setCurrentUserState(null)
-        return true
-      }
-      return false
-    } catch {
-      return false
-    }
-  }
-
-  const logout = () => {
-    void firebaseSignOut()
-    void fetch("/api/auth/logout", {
-      method: "POST",
-      credentials: "same-origin",
-      headers: buildAuthHeaders(),
-    }).catch(() => null)
-    writeSessionToken(null)
-    setCurrentUserState(null)
-    setPendingPayOrderId(null)
-    transitionToView("catalog")
-    notifyRealtimeChange("auth")
-  }
-
-  const addToCart = (product: Product, quantity = 1): { ok: boolean; error?: string } => {
-    if (!product.active || product.stock <= 0) {
-      return { ok: false, error: "Este producto no está disponible" }
-    }
-    if (!Number.isInteger(quantity) || quantity < 1) {
-      return { ok: false, error: "Ingresa una cantidad válida" }
-    }
-    const existing = cartRef.current.find((item) => item.product.id === product.id)
-    const desired = (existing?.quantity || 0) + quantity
-    if (desired > product.stock) {
-      return { ok: false, error: `Solo hay ${product.stock} unidades disponibles` }
-    }
-    const nextQuantity = Math.min(product.stock, 20, desired)
-    const nextCart = existing
-      ? cartRef.current.map((item) =>
-          item.product.id === product.id
-            ? { ...item, product, quantity: nextQuantity, savedUnitPrice: product.price }
-            : item,
-        )
-      : [...cartRef.current, { product, quantity: nextQuantity, savedUnitPrice: product.price }]
-    setCartState(nextCart)
-    writeGuestCart(nextCart)
-    if (currentUserRef.current) {
-      void fetch("/api/cart", {
-        method: "POST",
-        credentials: "same-origin",
-        headers: buildAuthHeaders({ "Content-Type": "application/json" }),
-        body: JSON.stringify({ productId: product.id, quantity: nextQuantity }),
-      }).catch(() => null)
-    }
-    return { ok: true }
-  }
-
-  const removeFromCart = (productId: string) => {
-    const nextCart = cartRef.current.filter((item) => item.product.id !== productId)
-    setCartState(nextCart)
-    writeGuestCart(nextCart)
-    if (currentUserRef.current) {
-      void fetch(`/api/cart/${encodeURIComponent(productId)}`, {
-        method: "DELETE",
-        credentials: "same-origin",
-        headers: buildAuthHeaders(),
-      }).catch(() => null)
-    }
-  }
-
-  const updateCartQuantity = (productId: string, quantity: number): { ok: boolean; error?: string } => {
-    if (quantity < 1) {
-      return { ok: false, error: "La cantidad mínima es 1. Usa el botón Eliminar para quitarlo." }
-    }
-    const existing = cartRef.current.find((item) => item.product.id === productId)
-    if (!existing) return { ok: false, error: "Producto no encontrado en el carrito" }
-    const requested = Math.trunc(quantity)
-    if (requested > existing.product.stock) {
-      return { ok: false, error: `Solo hay ${existing.product.stock} unidades disponibles` }
-    }
-    const nextQuantity = Math.min(existing.product.stock, 20, requested)
-    const nextCart = cartRef.current.map((item) =>
-      item.product.id === productId ? { ...item, quantity: nextQuantity } : item,
-    )
-    setCartState(nextCart)
-    writeGuestCart(nextCart)
-    if (currentUserRef.current) {
-      void fetch("/api/cart", {
-        method: "POST",
-        credentials: "same-origin",
-        headers: buildAuthHeaders({ "Content-Type": "application/json" }),
-        body: JSON.stringify({ productId, quantity: nextQuantity }),
-      }).catch(() => null)
-    }
-    return { ok: true }
-  }
-
-  const placeOrder = async ({
-    method,
-    shipping,
-    mode = "pay",
-    simulatedResult = "approved",
-  }: {
-    method: string
-    shipping: OrderShipping
-    mode?: "pay" | "pending"
-    simulatedResult?: "approved" | "declined"
-  }): Promise<OrderActionResult> => {
-    if (mode === "pay" && simulatedResult === "declined") {
-      return {
-        ok: false,
-        error: "Pago rechazado. Verifica los datos del método de pago e inténtalo nuevamente.",
-      }
-    }
-    const currentCart = cartRef.current
-    if (!currentCart.length) return { ok: false, error: "Tu carrito está vacío" }
-
-    const orderItemsPayload = currentCart.map((item) => ({
-      productId: item.product.id,
-      name: item.product.name,
-      quantity: item.quantity,
-      price: item.product.price,
-    }))
-
-    try {
-      const res = await fetch("/api/orders", {
-        method: "POST",
-        credentials: "same-origin",
-        headers: buildAuthHeaders({ "Content-Type": "application/json" }),
-        body: JSON.stringify({
-          paymentMethod: method,
-          shipping,
-          mode,
-          simulatedResult,
-          items: orderItemsPayload,
-        }),
-      })
-      const data = await res.json().catch(() => null)
-      if (res.ok && data?.order) {
-        const createdOrder: Order = data.order
-        setOrders((prev) => [
-          createdOrder,
-          ...prev.filter((o) => o.id !== createdOrder.id),
-        ])
-        if (Array.isArray(data.products) && data.products.length > 0) {
-          setProducts(data.products)
-        }
-        if (Array.isArray(data.users) && data.users.length > 0) {
-          setUsers(data.users.map((u: unknown) => normalizeUser(u)))
-        }
-        setCartState([])
-        clearGuestCart()
-        setPendingPayOrderId(null)
-        setLastOrderId(createdOrder.id)
-        setApiError(null)
-        notifyRealtimeChange("orders")
-        return { ok: true, orderId: createdOrder.id }
-      }
-      return {
-        ok: false,
-        error: data?.error || "No pudimos registrar el pedido. Verifica tus datos.",
-      }
-    } catch {
-      return { ok: false, error: "Error de conexión al procesar el pedido." }
-    }
-  }
-
-  const startPayPendingOrder = (orderId: string) => {
-    setPendingPayOrderId(orderId)
-    transitionToView("checkout")
-    smoothScrollToY(0, 520)
-  }
-
-  const payPendingOrder = async (
-    orderId: string,
-    method: string,
-    simulatedResult: "approved" | "declined" = "approved",
-  ): Promise<OrderActionResult> => {
-    try {
-      const res = await fetch(`/api/orders/${encodeURIComponent(orderId)}/pay`, {
-        method: "POST",
-        credentials: "same-origin",
-        headers: buildAuthHeaders({ "Content-Type": "application/json" }),
-        body: JSON.stringify({ paymentMethod: method, simulatedResult }),
-      })
-      const data = await res.json().catch(() => null)
-      if (res.ok && data?.order) {
-        if (Array.isArray(data.orders)) setOrders(data.orders)
-        if (Array.isArray(data.products)) setProducts(data.products)
-        setPendingPayOrderId(null)
-        setLastOrderId(data.order.id)
-        notifyRealtimeChange("orders")
-        return { ok: true, orderId: data.order.id }
-      }
-      return { ok: false, error: data?.error || "El pago fue rechazado." }
-    } catch {
-      return { ok: false, error: "Error de conexión al procesar el pago." }
-    }
-  }
-
-  const cancelPendingOrder = async (orderId: string): Promise<ActionResult> => {
-    try {
-      const res = await fetch(`/api/orders/${encodeURIComponent(orderId)}/cancel`, {
-        method: "POST",
-        credentials: "same-origin",
-        headers: buildAuthHeaders({ "Content-Type": "application/json" }),
-      })
-      const data = await res.json().catch(() => null)
-      if (res.ok) {
-        if (Array.isArray(data?.orders)) setOrders(data.orders)
-        if (Array.isArray(data?.products)) setProducts(data.products)
-        notifyRealtimeChange("orders")
-        return { ok: true, message: "Pedido cancelado correctamente." }
-      }
-      return { ok: false, error: data?.error || "No se pudo cancelar el pedido." }
-    } catch {
-      return { ok: false, error: "Error de conexión al cancelar el pedido." }
-    }
-  }
-
-  const updateOrderStatus = async (
-    orderId: string,
-    status: OrderStatus,
-  ): Promise<ActionResult> => {
-    try {
-      const res = await fetch(`/api/admin/orders/${encodeURIComponent(orderId)}`, {
-        method: "PATCH",
-        credentials: "same-origin",
-        headers: buildAuthHeaders({ "Content-Type": "application/json" }),
-        body: JSON.stringify({ status }),
-      })
-      const data = await res.json().catch(() => null)
-      if (res.ok && data) {
-        if (Array.isArray(data.orders)) setOrders(data.orders)
-        if (Array.isArray(data.products)) setProducts(data.products)
-        if (Array.isArray(data.users)) {
-          setUsers(data.users.map((u: unknown) => normalizeUser(u)))
-        }
-        notifyRealtimeChange("orders")
-        return { ok: true }
-      }
-      return { ok: false, error: data?.error || "No se pudo actualizar el estado del pedido." }
-    } catch {
-      return { ok: false, error: "Error de conexión al actualizar el pedido." }
-    }
-  }
-
-  const addProduct = async (
-    product: Omit<Product, "id" | "sold" | "rating" | "reviews">,
-  ): Promise<ActionResult> => {
-    try {
-      const res = await fetch("/api/admin/products", {
-        method: "POST",
-        credentials: "same-origin",
-        headers: buildAuthHeaders({ "Content-Type": "application/json" }),
-        body: JSON.stringify(product),
-      })
-      const data = await res.json().catch(() => null)
-      if (res.ok && data) {
-        if (Array.isArray(data.products)) setProducts(data.products)
-        notifyRealtimeChange("products")
-        return { ok: true, message: "Producto registrado correctamente." }
-      }
-      return { ok: false, error: data?.error || "No se pudo crear el producto." }
-    } catch {
-      return { ok: false, error: "Error de conexión al crear el producto." }
-    }
-  }
-
-  const updateProduct = async (
-    id: string,
-    updates: Partial<Product> & { strictActiveTarget?: boolean },
-  ): Promise<ActionResult> => {
-    try {
-      const res = await fetch(`/api/admin/products/${encodeURIComponent(id)}`, {
-        method: "PATCH",
-        credentials: "same-origin",
-        headers: buildAuthHeaders({ "Content-Type": "application/json" }),
-        body: JSON.stringify(updates),
-      })
-      const data = await res.json().catch(() => null)
-      if (res.ok && data) {
-        if (Array.isArray(data.products)) setProducts(data.products)
-        notifyRealtimeChange("products")
-        return { ok: true, message: "Producto actualizado correctamente." }
-      }
-      return { ok: false, error: data?.error || "No se pudo actualizar el producto." }
-    } catch {
-      return { ok: false, error: "Error de conexión al actualizar el producto." }
-    }
-  }
-
-  const toggleProductActive = async (id: string): Promise<ActionResult> => {
-    const target = products.find((p) => p.id === id)
-    if (!target) return { ok: false, error: "Producto no encontrado." }
-    const nextActive = !target.active
-    return updateProduct(id, { active: nextActive, strictActiveTarget: nextActive })
-  }
-
-  const updateUser = async (
-    id: string,
-    updates: Partial<User>,
-  ): Promise<ActionResult> => {
-    try {
-      const res = await fetch(`/api/admin/users/${encodeURIComponent(id)}`, {
-        method: "PATCH",
-        credentials: "same-origin",
-        headers: buildAuthHeaders({ "Content-Type": "application/json" }),
-        body: JSON.stringify(updates),
-      })
-      const data = await res.json().catch(() => null)
-      if (!res.ok) {
-        return { ok: false, error: data?.error || "No se pudo actualizar el usuario." }
-      }
-      if (Array.isArray(data?.users)) {
-        setUsers(data.users.map((u: unknown) => normalizeUser(u)))
-      } else {
-        await refreshAdminUsers()
-      }
-      notifyRealtimeChange("users")
-      return { ok: true, message: "Usuario actualizado correctamente." }
-    } catch {
-      return { ok: false, error: "Error de conexión al actualizar el usuario." }
-    }
-  }
-
-  const addProductReview = async (
-    review: Omit<ProductReview, "id" | "createdAt">,
-  ) => {
-    try {
-      const res = await fetch(
-        `/api/products/${encodeURIComponent(review.productId)}/reviews`,
-        {
-          method: "POST",
-          credentials: "same-origin",
-          headers: buildAuthHeaders({ "Content-Type": "application/json" }),
+      try {
+        const res = await apiFetch('/api/auth/register', {
+          method: 'POST',
           body: JSON.stringify({
-            productId: review.productId,
-            rating: review.rating,
-            comment: review.comment,
+            name: cleanName,
+            email: cleanEmail,
+            document: cleanDoc,
+            password: dataInput.password,
           }),
-        },
-      )
-      const data = await res.json().catch(() => null)
-      if (res.ok && data) {
-        if (Array.isArray(data.reviews)) setProductReviews(data.reviews)
-        if (Array.isArray(data.products)) setProducts(data.products)
-        notifyRealtimeChange("reviews")
-        return true
-      }
-      return false
-    } catch {
-      return false
-    }
-  }
-
-  const updateProfile = async (
-    name: string,
-    email: string,
-    document?: string,
-  ): Promise<ActionResult> => {
-    const cleanName = name.trim()
-    const cleanEmail = email.trim().toLowerCase()
-    if (!cleanName || !isValidEmail(cleanEmail)) {
-      return { ok: false, error: EMAIL_FORMAT_ERROR }
-    }
-    try {
-      const res = await fetch("/api/profile", {
-        method: "PATCH",
-        credentials: "same-origin",
-        headers: buildAuthHeaders({ "Content-Type": "application/json" }),
-        body: JSON.stringify({
-          name: cleanName,
-          email: cleanEmail,
-          ...(document !== undefined ? { document } : {}),
-        }),
-      })
-      const data = await res.json().catch(() => null)
-      if (res.ok && data?.user) {
-        if (data.sessionToken) writeSessionToken(data.sessionToken, true)
-        if (Array.isArray(data.users) && data.users.length > 0) {
-          setUsers(data.users.map((u: unknown) => normalizeUser(u)))
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          return { ok: false, error: data.error || 'No se pudo completar el registro.' };
         }
-        const updated = normalizeUser(data.user)
-        setCurrentUserState(updated)
-        notifyRealtimeChange("profile")
-        return { ok: true, message: "Tu información fue actualizada." }
+        return {
+          ok: true,
+          message:
+            data.message ||
+            'Cuenta creada. Revisa tu correo para verificar el código de activación.',
+          needsVerification: Boolean(data.needsVerification ?? true),
+          email: data.email || cleanEmail,
+        };
+      } catch {
+        return { ok: false, error: 'No se pudo conectar con el servidor.' };
       }
-      return { ok: false, error: data?.error || "No pudimos actualizar tu perfil." }
-    } catch {
-      return { ok: false, error: "Error de conexión al actualizar tu perfil." }
-    }
-  }
+    },
+    [apiFetch],
+  );
 
-  const changePassword = async (
-    currentPassword: string,
-    newPassword: string,
-  ) => {
-    try {
-      const res = await fetch("/api/profile/password", {
-        method: "POST",
-        credentials: "same-origin",
-        headers: buildAuthHeaders({ "Content-Type": "application/json" }),
-        body: JSON.stringify({ currentPassword, newPassword }),
-      })
-      const data = await res.json().catch(() => null)
-      if (res.ok) {
-        if (data?.sessionToken) writeSessionToken(data.sessionToken, true)
-        return true
+  const verifyEmail = useCallback(
+    async (email: string, code: string): Promise<ActionResult> => {
+      const cleanEmail = email.trim().toLowerCase();
+      const cleanCode = code.trim();
+      if (!isValidEmail(cleanEmail) || !cleanCode) {
+        return { ok: false, error: 'Ingresa el correo y el código de verificación.' };
       }
-      return false
-    } catch {
-      return false
-    }
-  }
+      try {
+        const res = await apiFetch('/api/auth/verify-email', {
+          method: 'POST',
+          body: JSON.stringify({ email: cleanEmail, code: cleanCode }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          return { ok: false, error: data.error || 'Código de verificación inválido.' };
+        }
+        const token = typeof data.sessionToken === 'string' ? data.sessionToken : '';
+        if (token) persistSessionToken(token);
+        if (data.user) setCurrentUser(data.user);
+        await syncGuestCartToServer(token || undefined);
+        await refreshBootstrap();
+        return { ok: true, message: data.message || 'Correo verificado correctamente.' };
+      } catch {
+        return { ok: false, error: 'No se pudo conectar con el servidor.' };
+      }
+    },
+    [apiFetch, persistSessionToken, refreshBootstrap, syncGuestCartToServer],
+  );
 
-  const submitContact = async (
-    name: string,
-    email: string,
-    message: string,
-  ): Promise<ActionResult> => {
-    try {
-      const res = await fetch("/api/contact", {
-        method: "POST",
-        credentials: "same-origin",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ name, email, message }),
-      })
-      const data = await res.json().catch(() => null)
-      if (res.ok) {
-        return { ok: true, message: data?.message || "Mensaje enviado correctamente" }
+  const resendVerificationCode = useCallback(
+    async (email: string): Promise<ActionResult> => {
+      const cleanEmail = email.trim().toLowerCase();
+      if (!isValidEmail(cleanEmail)) {
+        return { ok: false, error: 'Ingresa un correo electrónico válido.' };
       }
-      return { ok: false, error: data?.error || "No se pudo enviar el mensaje." }
-    } catch {
-      return { ok: false, error: "No pudimos conectar con el servidor. Tu mensaje se conservó." }
-    }
-  }
+      try {
+        const res = await apiFetch('/api/auth/resend-verification', {
+          method: 'POST',
+          body: JSON.stringify({ email: cleanEmail }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          return { ok: false, error: data.error || 'No se pudo reenviar el código.' };
+        }
+        return { ok: true, message: data.message || 'Código reenviado.' };
+      } catch {
+        return { ok: false, error: 'No se pudo conectar con el servidor.' };
+      }
+    },
+    [apiFetch],
+  );
 
-  const loginWithGoogle = async (account: GoogleAccountProfile) => {
-    const cleanEmail = account.email.trim().toLowerCase()
-    const cleanName =
-      account.name.trim() || cleanEmail.split("@")[0] || "Usuario Google"
-    try {
-      const response = await fetch("/api/auth/google", {
-        method: "POST",
-        credentials: "same-origin",
-        headers: buildAuthHeaders({ "Content-Type": "application/json" }),
-        body: JSON.stringify({
-          uid: account.uid,
-          name: cleanName,
-          email: cleanEmail,
-          idToken: account.idToken,
-        }),
-      })
-      const data = await response.json().catch(() => null)
-      if (response.ok && data?.user) {
-        if (data.sessionToken) writeSessionToken(data.sessionToken, true)
-        const user = normalizeUser(data.user)
-        setCurrentUserState(user)
-        setApiError(null)
-        await refresh()
-        notifyRealtimeChange("users")
-        return true
+  const requestPasswordReset = useCallback(
+    async (email: string): Promise<ActionResult> => {
+      const cleanEmail = email.trim().toLowerCase();
+      if (!isValidEmail(cleanEmail)) {
+        return { ok: false, error: 'Ingresa un correo electrónico válido.' };
       }
-      setApiError(data?.error || "No se pudo autenticar la cuenta de Google.")
-      return false
+      try {
+        const res = await apiFetch('/api/auth/password-reset/request', {
+          method: 'POST',
+          body: JSON.stringify({ email: cleanEmail }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          return { ok: false, error: data.error || 'No se pudo solicitar el restablecimiento.' };
+        }
+        return {
+          ok: true,
+          message:
+            data.message ||
+            'Si el correo está registrado, recibirás instrucciones para restablecer tu contraseña.',
+        };
+      } catch {
+        return { ok: false, error: 'No se pudo conectar con el servidor.' };
+      }
+    },
+    [apiFetch],
+  );
+
+  const confirmPasswordReset = useCallback(
+    async (code: string, newPassword: string, email?: string): Promise<ActionResult> => {
+      if (!code.trim()) {
+        return { ok: false, error: 'Ingresa el código o token de restablecimiento.' };
+      }
+      if (!isValidNewPassword(newPassword)) {
+        return { ok: false, error: PASSWORD_POLICY_ERROR };
+      }
+      try {
+        const res = await apiFetch('/api/auth/password-reset/confirm', {
+          method: 'POST',
+          body: JSON.stringify({
+            code: code.trim(),
+            token: code.trim(),
+            password: newPassword,
+            email: email?.trim().toLowerCase(),
+          }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          return { ok: false, error: data.error || 'No se pudo actualizar la contraseña.' };
+        }
+        return {
+          ok: true,
+          message: data.message || 'Contraseña actualizada correctamente.',
+        };
+      } catch {
+        return { ok: false, error: 'No se pudo conectar con el servidor.' };
+      }
+    },
+    [apiFetch],
+  );
+
+  const logout = useCallback(async () => {
+    try {
+      await apiFetch('/api/auth/logout', { method: 'POST' });
     } catch {
-      setApiError("No se pudo conectar con el servidor para iniciar sesión con Google.")
-      return false
+      // ignore
     }
-  }
+    setSessionToken('');
+    writeStoredToken('');
+    setCurrentUser(null);
+    setOrders([]);
+    setCart(readGuestCart());
+    setRoute('home');
+  }, [apiFetch]);
+
+  const updateProfile = useCallback(
+    async (dataInput: {
+      name: string;
+      email: string;
+      document?: string;
+    }): Promise<ActionResult> => {
+      if (!currentUser) return { ok: false, error: 'Inicia sesión para actualizar tu perfil.' };
+      try {
+        const res = await apiFetch('/api/me', {
+          method: 'PATCH',
+          body: JSON.stringify(dataInput),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          return { ok: false, error: data.error || 'No se pudo actualizar el perfil.' };
+        }
+        if (data.user) setCurrentUser(data.user);
+        if (Array.isArray(data.users)) setUsers(data.users);
+        return { ok: true, message: 'Perfil actualizado correctamente.' };
+      } catch {
+        return { ok: false, error: 'No se pudo conectar con el servidor.' };
+      }
+    },
+    [apiFetch, currentUser],
+  );
+
+  const changePassword = useCallback(
+    async (currentPassword: string, newPassword: string): Promise<ActionResult> => {
+      if (!currentUser) return { ok: false, error: 'Inicia sesión para cambiar tu contraseña.' };
+      if (!isValidNewPassword(newPassword)) {
+        return { ok: false, error: PASSWORD_POLICY_ERROR };
+      }
+      try {
+        const res = await apiFetch('/api/me/password', {
+          method: 'POST',
+          body: JSON.stringify({ currentPassword, newPassword }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          return { ok: false, error: data.error || 'No se pudo cambiar la contraseña.' };
+        }
+        return {
+          ok: true,
+          message: 'Contraseña actualizada correctamente.',
+        };
+      } catch {
+        return { ok: false, error: 'No se pudo conectar con el servidor.' };
+      }
+    },
+    [apiFetch, currentUser],
+  );
+
+  const addToCart = useCallback(
+    async (productId: string, quantity = 1): Promise<ActionResult> => {
+      const prod = products.find((p) => p.id === productId);
+      if (!prod || !prod.active) {
+        return { ok: false, error: 'Producto no disponible.' };
+      }
+      if (prod.stock < 1) {
+        return { ok: false, error: 'Producto sin stock disponible.' };
+      }
+      const existing = cart.find((c) => c.product.id === productId);
+      const nextQty = (existing?.quantity || 0) + quantity;
+      if (nextQty > prod.stock) {
+        return { ok: false, error: `Solo hay ${prod.stock} unidades disponibles.` };
+      }
+
+      const nextCart = existing
+        ? cart.map((c) => (c.product.id === productId ? { ...c, quantity: nextQty } : c))
+        : [...cart, { product: prod, quantity: nextQty }];
+      setCart(nextCart);
+
+      if (currentUser && backendOnline) {
+        try {
+          const res = await apiFetch('/api/cart', {
+            method: 'POST',
+            body: JSON.stringify({ productId, quantity: nextQty }),
+          });
+          if (!res.ok) {
+            const errData = await res.json().catch(() => ({}));
+            return { ok: false, error: errData.error || 'No se pudo guardar en el carrito.' };
+          }
+        } catch {
+          // keep local cart
+        }
+      }
+      return { ok: true };
+    },
+    [apiFetch, backendOnline, cart, currentUser, products],
+  );
+
+  const updateCartQuantity = useCallback(
+    async (productId: string, quantity: number): Promise<ActionResult> => {
+      const prod = products.find((p) => p.id === productId);
+      if (quantity > 0 && prod && quantity > prod.stock) {
+        return { ok: false, error: `Solo hay ${prod.stock} unidades disponibles.` };
+      }
+      const nextCart =
+        quantity <= 0
+          ? cart.filter((c) => c.product.id !== productId)
+          : cart.map((c) => (c.product.id === productId ? { ...c, quantity } : c));
+      setCart(nextCart);
+
+      if (currentUser && backendOnline) {
+        try {
+          if (quantity <= 0) {
+            await apiFetch(`/api/cart/${encodeURIComponent(productId)}`, { method: 'DELETE' });
+          } else {
+            await apiFetch('/api/cart', {
+              method: 'PUT',
+              body: JSON.stringify({ productId, quantity }),
+            });
+          }
+        } catch {
+          // ignore
+        }
+      }
+      return { ok: true };
+    },
+    [apiFetch, backendOnline, cart, currentUser, products],
+  );
+
+  const removeFromCart = useCallback(
+    async (productId: string): Promise<ActionResult> => {
+      setCart((prev) => prev.filter((c) => c.product.id !== productId));
+      if (currentUser && backendOnline) {
+        try {
+          await apiFetch(`/api/cart/${encodeURIComponent(productId)}`, { method: 'DELETE' });
+        } catch {
+          // ignore
+        }
+      }
+      return { ok: true };
+    },
+    [apiFetch, backendOnline, currentUser],
+  );
+
+  const clearCart = useCallback(async (): Promise<ActionResult> => {
+    const prevCart = [...cart];
+    setCart([]);
+    if (!currentUser) {
+      writeGuestCart([]);
+      return { ok: true };
+    }
+    if (backendOnline) {
+      try {
+        for (const item of prevCart) {
+          await apiFetch(`/api/cart/${encodeURIComponent(item.product.id)}`, {
+            method: 'DELETE',
+          });
+        }
+      } catch {
+        // ignore
+      }
+    }
+    return { ok: true };
+  }, [apiFetch, backendOnline, cart, currentUser]);
+
+  const placeOrder = useCallback(
+    async (input: PlaceOrderInput): Promise<ActionResult> => {
+      if (input.mode === 'pay' && input.simulatedResult === 'declined') {
+        return {
+          ok: false,
+          error: 'El pago simulado fue rechazado. No se procesó el pedido.',
+        };
+      }
+
+      const today = new Date().toISOString().slice(0, 10);
+      const resolvedItems = cart.map((c) => {
+        const live = products.find((p) => p.id === c.product.id) || c.product;
+        const resolved = resolveProductPricing(live, today);
+        return {
+          productId: resolved.id,
+          name: resolved.name,
+          quantity: c.quantity,
+          price: resolved.price,
+        };
+      });
+
+      const subtotal = resolvedItems.reduce((sum, i) => sum + i.price * i.quantity, 0);
+      const paymentMethod = input.mode === 'pending' ? 'unpaid' : input.method;
+      const status: OrderStatus = input.mode === 'pending' ? 'pending' : 'confirmed';
+
+      if (currentUser && backendOnline) {
+        try {
+          const res = await apiFetch('/api/orders', {
+            method: 'POST',
+            body: JSON.stringify({
+              items: resolvedItems,
+              shipping: input.shipping,
+              paymentMethod: input.mode === 'pending' ? '' : input.method,
+              simulatedResult: input.simulatedResult || 'approved',
+            }),
+          });
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok) {
+            return { ok: false, error: data.error || 'No se pudo registrar el pedido.' };
+          }
+          if (Array.isArray(data.products)) setProducts(data.products);
+          if (Array.isArray(data.users)) setUsers(data.users);
+          if (data.order) {
+            setOrders((prev) => [data.order, ...prev]);
+            setLastOrderId(data.order.id);
+          }
+          setCart([]);
+          return { ok: true };
+        } catch {
+          return { ok: false, error: 'No se pudo conectar con el servidor para crear el pedido.' };
+        }
+      }
+
+      const localOrder: Order = {
+        id: `ORD-${Date.now().toString().slice(-6)}`,
+        userId: currentUser?.id || 'guest',
+        userName: input.shipping.name,
+        total: subtotal,
+        status,
+        date: today,
+        paymentMethod,
+        items: resolvedItems,
+        shipping: {
+          name: input.shipping.name,
+          email: input.shipping.email,
+          phone: input.shipping.phone,
+          city: input.shipping.city,
+          neighborhood: input.shipping.neighborhood || '',
+          address: input.shipping.address,
+          notes: input.shipping.notes || '',
+        },
+      };
+
+      setOrders((prev) => [localOrder, ...prev]);
+      setLastOrderId(localOrder.id);
+      setCart([]);
+      if (!currentUser) writeGuestCart([]);
+      return { ok: true };
+    },
+    [apiFetch, backendOnline, cart, currentUser, products],
+  );
+
+  const payPendingOrder = useCallback(
+    async (
+      orderId: string,
+      method: PaymentMethodCode,
+      simulatedResult: 'approved' | 'declined' = 'approved',
+    ): Promise<ActionResult> => {
+      if (simulatedResult === 'declined') {
+        return { ok: false, error: 'El pago simulado fue rechazado.' };
+      }
+      setOrders((prev) =>
+        prev.map((o) =>
+          o.id === orderId ? { ...o, status: 'confirmed', paymentMethod: method } : o,
+        ),
+      );
+      setLastOrderId(orderId);
+      setPendingPayOrderId(null);
+      return { ok: true };
+    },
+    [],
+  );
+
+  const cancelOrder = useCallback(
+    async (orderId: string): Promise<ActionResult> => {
+      if (currentUser?.role === 'admin' && backendOnline) {
+        try {
+          const res = await apiFetch(`/api/admin/orders/${encodeURIComponent(orderId)}`, {
+            method: 'PATCH',
+            body: JSON.stringify({ status: 'cancelled' }),
+          });
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok) {
+            return { ok: false, error: data.error || 'No se pudo cancelar el pedido.' };
+          }
+          if (Array.isArray(data.orders)) setOrders(data.orders);
+          if (Array.isArray(data.users)) setUsers(data.users);
+          return { ok: true };
+        } catch {
+          return { ok: false, error: 'Error de red al cancelar el pedido.' };
+        }
+      }
+      setOrders((prev) =>
+        prev.map((o) => (o.id === orderId ? { ...o, status: 'cancelled' } : o)),
+      );
+      return { ok: true };
+    },
+    [apiFetch, backendOnline, currentUser],
+  );
+
+  const startPayPendingOrder = useCallback((orderId: string) => {
+    setPendingPayOrderId(orderId);
+    setRoute('checkout');
+    smoothScrollToY(0, 560);
+  }, []);
+
+  const addReview = useCallback(
+    async (
+      productId: string,
+      rating: number,
+      comment: string,
+      media: string[] = [],
+    ): Promise<ActionResult> => {
+      if (!currentUser) {
+        return { ok: false, error: 'Inicia sesión para publicar una reseña.' };
+      }
+      if (!comment.trim()) {
+        return { ok: false, error: 'Escribe un comentario para tu reseña.' };
+      }
+
+      if (backendOnline) {
+        try {
+          const res = await apiFetch(`/api/products/${encodeURIComponent(productId)}/reviews`, {
+            method: 'POST',
+            body: JSON.stringify({ rating, comment: comment.trim(), media }),
+          });
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok) {
+            return { ok: false, error: data.error || 'No se pudo guardar la reseña.' };
+          }
+          if (Array.isArray(data.reviews)) setReviews(data.reviews);
+          if (Array.isArray(data.products)) setProducts(data.products);
+          return { ok: true, message: 'Reseña publicada correctamente.' };
+        } catch {
+          return { ok: false, error: 'No se pudo conectar con el servidor.' };
+        }
+      }
+
+      const newRev: Review = {
+        id: `rev-${Date.now()}`,
+        productId,
+        userId: currentUser.id,
+        userName: currentUser.name,
+        rating,
+        comment: comment.trim(),
+        media,
+        createdAt: new Date().toISOString().slice(0, 10),
+      };
+      setReviews((prev) => [newRev, ...prev]);
+      return { ok: true, message: 'Reseña publicada.' };
+    },
+    [apiFetch, backendOnline, currentUser],
+  );
+
+  const addProduct = useCallback(
+    async (dataInput: Partial<Product>): Promise<ActionResult> => {
+      if (currentUser?.role !== 'admin') {
+        return { ok: false, error: 'Solo administradores pueden crear productos.' };
+      }
+      if (backendOnline) {
+        try {
+          const res = await apiFetch('/api/admin/products', {
+            method: 'POST',
+            body: JSON.stringify(dataInput),
+          });
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok) {
+            return { ok: false, error: data.error || 'No se pudo crear el producto.' };
+          }
+          if (Array.isArray(data.products)) {
+            setProducts(data.products);
+          } else if (data.product) {
+            setProducts((prev) => [...prev, data.product]);
+          }
+          return { ok: true, message: 'Producto registrado correctamente.' };
+        } catch {
+          return { ok: false, error: 'Error de red al crear producto.' };
+        }
+      }
+      return { ok: false, error: 'Backend no disponible.' };
+    },
+    [apiFetch, backendOnline, currentUser],
+  );
+
+  const updateProduct = useCallback(
+    async (productId: string, patch: Partial<Product>): Promise<ActionResult> => {
+      if (currentUser?.role !== 'admin') {
+        return { ok: false, error: 'Solo administradores pueden editar productos.' };
+      }
+      if (backendOnline) {
+        try {
+          const res = await apiFetch(`/api/admin/products/${encodeURIComponent(productId)}`, {
+            method: 'PATCH',
+            body: JSON.stringify(patch),
+          });
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok) {
+            return { ok: false, error: data.error || 'No se pudo actualizar el producto.' };
+          }
+          if (Array.isArray(data.products)) {
+            setProducts(
+              data.products.map((p: Product) =>
+                p.id === productId ? mergeProductPatch(p, patch) : p,
+              ),
+            );
+          } else {
+            setProducts((prev) =>
+              prev.map((p) => (p.id === productId ? mergeProductPatch(p, patch) : p)),
+            );
+          }
+          return { ok: true, message: 'Producto actualizado correctamente.' };
+        } catch {
+          return { ok: false, error: 'Error de red al actualizar producto.' };
+        }
+      }
+      setProducts((prev) =>
+        prev.map((p) => (p.id === productId ? mergeProductPatch(p, patch) : p)),
+      );
+      return { ok: true, message: 'Producto actualizado.' };
+    },
+    [apiFetch, backendOnline, currentUser],
+  );
+
+  const toggleProductActive = useCallback(
+    async (productId: string): Promise<ActionResult> => {
+      const target = products.find((p) => p.id === productId);
+      if (!target) return { ok: false, error: 'Producto no encontrado.' };
+      return updateProduct(productId, { active: !target.active });
+    },
+    [products, updateProduct],
+  );
+
+  const updateOrderStatus = useCallback(
+    async (orderId: string, status: OrderStatus): Promise<ActionResult> => {
+      if (currentUser?.role !== 'admin') {
+        return { ok: false, error: 'Solo administradores pueden cambiar el estado de pedidos.' };
+      }
+      if (backendOnline) {
+        try {
+          const res = await apiFetch(`/api/admin/orders/${encodeURIComponent(orderId)}`, {
+            method: 'PATCH',
+            body: JSON.stringify({ status }),
+          });
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok) {
+            return { ok: false, error: data.error || 'No se pudo actualizar el pedido.' };
+          }
+          if (Array.isArray(data.orders)) setOrders(data.orders);
+          if (Array.isArray(data.users)) setUsers(data.users);
+          return { ok: true };
+        } catch {
+          return { ok: false, error: 'Error de red al actualizar el pedido.' };
+        }
+      }
+      setOrders((prev) => prev.map((o) => (o.id === orderId ? { ...o, status } : o)));
+      return { ok: true };
+    },
+    [apiFetch, backendOnline, currentUser],
+  );
+
+  const toggleUserActive = useCallback(
+    async (userId: string): Promise<ActionResult> => {
+      const target = users.find((u) => u.id === userId);
+      if (!target) return { ok: false, error: 'Usuario no encontrado.' };
+      const nextActive = !target.active;
+      if (backendOnline) {
+        try {
+          const res = await apiFetch(`/api/admin/users/${encodeURIComponent(userId)}`, {
+            method: 'PATCH',
+            body: JSON.stringify({ active: nextActive }),
+          });
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok) {
+            return { ok: false, error: data.error || 'No se pudo cambiar el estado del usuario.' };
+          }
+          if (Array.isArray(data.users)) setUsers(data.users);
+          return { ok: true };
+        } catch {
+          return { ok: false, error: 'Error de red al actualizar usuario.' };
+        }
+      }
+      setUsers((prev) =>
+        prev.map((u) =>
+          u.id === userId
+            ? { ...u, active: nextActive, accountStatus: nextActive ? 'active' : 'suspended' }
+            : u,
+        ),
+      );
+      return { ok: true };
+    },
+    [apiFetch, backendOnline, users],
+  );
+
+  const updateUserRole = useCallback(
+    async (userId: string, role: 'admin' | 'customer'): Promise<ActionResult> => {
+      if (backendOnline) {
+        try {
+          const res = await apiFetch(`/api/admin/users/${encodeURIComponent(userId)}`, {
+            method: 'PATCH',
+            body: JSON.stringify({ role }),
+          });
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok) {
+            return { ok: false, error: data.error || 'No se pudo cambiar el rol.' };
+          }
+          if (Array.isArray(data.users)) setUsers(data.users);
+          return { ok: true };
+        } catch {
+          return { ok: false, error: 'Error de red al cambiar el rol.' };
+        }
+      }
+      setUsers((prev) => prev.map((u) => (u.id === userId ? { ...u, role } : u)));
+      return { ok: true };
+    },
+    [apiFetch, backendOnline],
+  );
 
   const state: AppState = {
-    view,
-    currentUser,
-    cart,
-    cartAlerts,
-    products,
-    productReviews,
-    users,
-    orders,
+    route,
     selectedProductId,
+    catalogCategory,
+    catalogSearch,
+    theme,
+    currentUser,
+    users,
+    products,
+    reviews,
+    cart,
+    orders,
     lastOrderId,
     pendingPayOrderId,
-    flashNotice,
-    theme,
-    apiLoading,
-    apiError,
-  }
+    loading,
+    backendOnline,
+  };
+
   const actions: AppActions = {
     navigate,
-    goBackFromProduct,
-    clearFlashNotice: () => setFlashNotice(null),
-    dismissCartAlerts: () => setCartAlerts([]),
+    openCatalogWith,
+    toggleTheme,
     login,
     loginWithGoogle,
-    logout,
     register,
     verifyEmail,
-    resendVerification,
+    resendVerificationCode,
     requestPasswordReset,
-    resetPassword,
-    addToCart,
-    removeFromCart,
-    updateCartQuantity,
-    placeOrder,
-    startPayPendingOrder,
-    payPendingOrder,
-    cancelPendingOrder,
-    updateOrderStatus,
-    addProduct,
-    updateProduct,
-    addProductReview,
-    toggleProductActive,
-    updateUser,
-    refreshAdminUsers,
+    confirmPasswordReset,
+    logout,
     updateProfile,
     changePassword,
-    submitContact,
-    toggleTheme: () =>
-      setTheme((previous) => (previous === "dark" ? "light" : "dark")),
-  }
-  const [showScrollTop, setShowScrollTop] = useState(false)
+    addToCart,
+    updateCartQuantity,
+    removeFromCart,
+    clearCart,
+    placeOrder,
+    payPendingOrder,
+    cancelOrder,
+    startPayPendingOrder,
+    addReview,
+    addProduct,
+    updateProduct,
+    toggleProductActive,
+    updateOrderStatus,
+    toggleUserActive,
+    updateUserRole,
+    refreshBootstrap,
+  };
 
-  useEffect(() => {
-    let rafId = 0
-    const onScroll = () => {
-      if (rafId) return
-      rafId = window.requestAnimationFrame(() => {
-        rafId = 0
-        setShowScrollTop((window.scrollY || 0) > 360)
-      })
-    }
-    onScroll()
-    window.addEventListener("scroll", onScroll, { passive: true })
-    return () => {
-      if (rafId) window.cancelAnimationFrame(rafId)
-      window.removeEventListener("scroll", onScroll)
-    }
-  }, [view])
+  const infoMap: Record<
+    Extract<
+      RouteKey,
+      | 'info-about'
+      | 'info-contact'
+      | 'info-shipping'
+      | 'info-returns'
+      | 'info-faq'
+      | 'info-terms'
+      | 'info-privacy'
+    >,
+    InfoPageKey
+  > = {
+    'info-about': 'about',
+    'info-contact': 'contact',
+    'info-shipping': 'shipping',
+    'info-returns': 'returns',
+    'info-faq': 'faq',
+    'info-terms': 'terms',
+    'info-privacy': 'privacy',
+  };
 
-  const admin = view.startsWith("admin-")
+  const renderView = () => {
+    if (route in infoMap) {
+      return (
+        <InfoPageView
+          page={infoMap[route as keyof typeof infoMap]}
+          state={state}
+          actions={actions}
+        />
+      );
+    }
+
+    switch (route) {
+      case 'home':
+        return <HomeView state={state} actions={actions} />;
+      case 'catalog':
+        return <CatalogView state={state} actions={actions} />;
+      case 'product-detail':
+        return <ProductDetailView state={state} actions={actions} />;
+      case 'cart':
+        return <CartView state={state} actions={actions} />;
+      case 'checkout':
+        return <CheckoutView state={state} actions={actions} />;
+      case 'order-confirm':
+        return <OrderConfirmView state={state} actions={actions} />;
+      case 'account':
+        return <AccountView state={state} actions={actions} />;
+      case 'login':
+        return <LoginView state={state} actions={actions} />;
+      case 'admin':
+        return <AdminDashboardView state={state} actions={actions} />;
+      case 'admin-products':
+        return <ProductsAdminView state={state} actions={actions} />;
+      case 'admin-orders':
+        return <OrdersAdminView state={state} actions={actions} />;
+      case 'admin-users':
+        return <UsersAdminView state={state} actions={actions} />;
+      default:
+        return <HomeView state={state} actions={actions} />;
+    }
+  };
 
   return (
-    <MotionConfig reducedMotion="user">
-      <LayoutGroup id="tuki-store">
-        <div className="min-h-screen bg-[var(--bg-primary)] text-[var(--text-primary)] overflow-x-clip">
-          {state.apiError && (
-            <div
-              className="fixed top-0 inset-x-0 z-50 bg-red-950 text-red-100 text-sm px-4 py-2 text-center"
-              role="alert"
-            >
-              {state.apiError}
-              <button className="ml-3 underline" onClick={() => setApiError(null)}>
-                Cerrar
-              </button>
-            </div>
-          )}
-          {!admin && <Navbar state={state} actions={actions} />}
-          {admin ? (
-            <AdminLayout state={state} actions={actions}>
-              {view === "admin-dashboard" && (
-                <DashboardView state={state} actions={actions} />
-              )}
-              {view === "admin-products" && (
-                <ProductsAdminView state={state} actions={actions} />
-              )}
-              {view === "admin-users" && (
-                <UsersAdminView state={state} actions={actions} />
-              )}
-            </AdminLayout>
-          ) : (
-            <AnimatePresence mode="wait" custom={navDirection}>
-              <motion.main
-                key={view}
-                custom={navDirection}
-                layout="position"
-                variants={VIEW_LAYOUT_VARIANTS}
-                initial="initial"
-                animate="animate"
-                exit="exit"
-                transition={{
-                  layout: { duration: 0.38, ease: [0.16, 1, 0.3, 1] },
-                  x: { type: "spring", stiffness: 270, damping: 28, mass: 0.85 },
-                  y: { type: "spring", stiffness: 270, damping: 28, mass: 0.85 },
-                  opacity: { duration: 0.22, ease: "easeOut" },
-                }}
-              >
-                {view === "catalog" && (
-                  <CatalogView state={state} actions={actions} />
-                )}
-                {view === "product-detail" && (
-                  <ProductDetailView
-                    state={state}
-                    actions={actions}
-                    product={
-                      products.find((p) => p.id === selectedProductId) ?? null
-                    }
-                  />
-                )}
-                {view === "cart" && <CartView state={state} actions={actions} />}
-                {view === "checkout" && (
-                  <CheckoutView state={state} actions={actions} />
-                )}
-                {view === "order-confirm" && (
-                  <OrderConfirmView state={state} actions={actions} />
-                )}
-                {view === "login" && <LoginView state={state} actions={actions} />}
-                {view === "register" && (
-                  <RegisterView state={state} actions={actions} />
-                )}
-                {view === "forgot-password" && (
-                  <ForgotPasswordView state={state} actions={actions} />
-                )}
-                {view === "reset-password" && (
-                  <ResetPasswordView
-                    token={resetToken ?? ""}
-                    state={state}
-                    actions={actions}
-                  />
-                )}
-                {view === "account" && (
-                  <AccountView state={state} actions={actions} />
-                )}
-              </motion.main>
-            </AnimatePresence>
-          )}
-          <AnimatePresence>
-            {!admin && showScrollTop && (
-              <motion.button
-                type="button"
-                initial={{ opacity: 0, y: 18, scale: 0.86 }}
-                animate={{ opacity: 1, y: 0, scale: 1 }}
-                exit={{ opacity: 0, y: 16, scale: 0.86 }}
-                whileHover={{ scale: 1.06 }}
-                whileTap={{ scale: 0.92 }}
-                transition={{ type: "spring", stiffness: 360, damping: 26 }}
-                onClick={() => smoothScrollToY(0, 880)}
-                aria-label="Volver arriba"
-                title="Volver arriba"
-                className="fixed bottom-5 right-5 z-40 w-11 h-11 rounded-full bg-[var(--brand-action)] hover:bg-[var(--brand-hover)] text-[#0B0D0E] shadow-xl shadow-black/35 flex items-center justify-center cursor-pointer"
-              >
-                <svg className="w-5 h-5" fill="none" stroke="currentColor" strokeWidth="2.4" viewBox="0 0 24 24">
-                  <path strokeLinecap="round" strokeLinejoin="round" d="M5 15l7-7 7 7" />
-                </svg>
-              </motion.button>
-            )}
-          </AnimatePresence>
-        </div>
-      </LayoutGroup>
-    </MotionConfig>
-  )
+    <div className="min-h-screen flex flex-col bg-[var(--bg-primary)] text-[var(--text-primary)] selection:bg-[var(--brand-action)] selection:text-[#0B0D0E]">
+      <Navbar state={state} actions={actions} />
+      <main className="flex-1">{renderView()}</main>
+      <Footer state={state} actions={actions} />
+    </div>
+  );
 }
+
+export default App;
