@@ -306,21 +306,38 @@ export default function ProductsAdminView({ state, actions }: Props) {
     }
   };
 
+  const getDefaultPromoValueForType = (product: Product, nextType: PromoType): string => {
+    if (nextType === 'special_price') {
+      if (product.promoType === 'special_price' && product.specialPrice) {
+        return String(product.specialPrice);
+      }
+      const base = Math.round(product.normalPrice ?? product.originalPrice ?? product.price);
+      return base > 1 ? String(Math.max(1, Math.round(base * 0.9))) : '';
+    }
+    if (product.promoType === 'percentage' && product.discountPercent) {
+      return String(product.discountPercent);
+    }
+    return '10';
+  };
+
   const openPromoModal = (product: Product) => {
     const today = new Date().toISOString().slice(0, 10);
     const nextWeek = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+    const initialType: PromoType = product.promoType || 'percentage';
     setPromoProduct(product);
-    setPromoType(product.promoType || 'percentage');
-    if (product.promoType === 'special_price' && product.specialPrice) {
-      setPromoValue(String(product.specialPrice));
-    } else if (product.promoType === 'percentage' && product.discountPercent) {
-      setPromoValue(String(product.discountPercent));
-    } else {
-      setPromoValue('10');
-    }
+    setPromoType(initialType);
+    setPromoValue(getDefaultPromoValueForType(product, initialType));
     setPromoStartDate(product.promoStartDate || today);
     setPromoEndDate(product.promoEndDate || nextWeek);
     setPromoError('');
+  };
+
+  const handlePromoTypeChange = (nextType: PromoType) => {
+    setPromoType(nextType);
+    setPromoError('');
+    if (promoProduct) {
+      setPromoValue(getDefaultPromoValueForType(promoProduct, nextType));
+    }
   };
 
   const handleSavePromo = async (e: React.FormEvent) => {
@@ -361,14 +378,22 @@ export default function ProductsAdminView({ state, actions }: Props) {
       }
     }
 
+    const cleanVal = Math.round(numVal);
+    const promoPrice =
+      promoType === 'percentage'
+        ? Math.max(1, Math.round(basePrice * (1 - cleanVal / 100)))
+        : Math.max(1, cleanVal);
+
     setPromoLoading(true);
     const res = await updateProduct(promoProduct.id, {
+      price: promoPrice,
+      originalPrice: basePrice,
+      normalPrice: basePrice,
       promoType,
-      discountPercent: promoType === 'percentage' ? Math.round(numVal) : undefined,
-      specialPrice: promoType === 'special_price' ? Math.round(numVal) : undefined,
+      discountPercent: promoType === 'percentage' ? cleanVal : undefined,
+      specialPrice: promoType === 'special_price' ? cleanVal : undefined,
       promoStartDate,
       promoEndDate,
-      normalPrice: basePrice,
     });
     setPromoLoading(false);
 
@@ -387,13 +412,14 @@ export default function ProductsAdminView({ state, actions }: Props) {
       promoProduct.normalPrice ?? promoProduct.originalPrice ?? promoProduct.price,
     );
     const res = await updateProduct(promoProduct.id, {
+      price: basePrice,
+      normalPrice: basePrice,
+      originalPrice: undefined,
       promoType: null,
       discountPercent: undefined,
       specialPrice: undefined,
       promoStartDate: undefined,
       promoEndDate: undefined,
-      price: basePrice,
-      normalPrice: basePrice,
     });
     setPromoLoading(false);
     if (res.ok) {
@@ -921,7 +947,7 @@ export default function ProductsAdminView({ state, actions }: Props) {
                 <div className="grid grid-cols-2 gap-2">
                   <button
                     type="button"
-                    onClick={() => setPromoType('percentage')}
+                    onClick={() => handlePromoTypeChange('percentage')}
                     className={`py-2.5 rounded-xl text-xs font-bold border cursor-pointer ${
                       promoType === 'percentage'
                         ? 'bg-[var(--brand-action)] text-[#0B0D0E] border-[var(--brand-action)]'
@@ -932,7 +958,7 @@ export default function ProductsAdminView({ state, actions }: Props) {
                   </button>
                   <button
                     type="button"
-                    onClick={() => setPromoType('special_price')}
+                    onClick={() => handlePromoTypeChange('special_price')}
                     className={`py-2.5 rounded-xl text-xs font-bold border cursor-pointer ${
                       promoType === 'special_price'
                         ? 'bg-[var(--brand-action)] text-[#0B0D0E] border-[var(--brand-action)]'
