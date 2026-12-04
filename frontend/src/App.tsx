@@ -15,19 +15,19 @@ import { resolveProductPricing } from './utils/promotions';
 import { smoothScrollToY } from './utils/smoothScroll';
 import Navbar from './components/Navbar';
 import Footer from './components/Footer';
-import HomeView from './components/HomeView';
-import CatalogView from './components/CatalogView';
-import ProductDetailView from './components/ProductDetailView';
-import CartView from './components/CartView';
-import CheckoutView from './components/CheckoutView';
-import OrderConfirmView from './components/OrderConfirmView';
-import AccountView from './components/AccountView';
-import LoginView from './components/LoginView';
-import AdminDashboardView from './components/admin/AdminDashboardView';
-import ProductsAdminView from './components/admin/ProductsAdminView';
-import OrdersAdminView from './components/admin/OrdersAdminView';
-import UsersAdminView from './components/admin/UsersAdminView';
-import InfoPageView, { type InfoPageKey } from './components/InfoPageView';
+import HomeView from './pages/HomeView';
+import CatalogView from './pages/CatalogView';
+import ProductDetailView from './pages/ProductDetailView';
+import CartView from './pages/CartView';
+import CheckoutView from './pages/CheckoutView';
+import OrderConfirmView from './pages/OrderConfirmView';
+import AccountView from './pages/AccountView';
+import LoginView from './pages/LoginView';
+import AdminDashboardView from './pages/admin/AdminDashboardView';
+import ProductsAdminView from './pages/admin/ProductsAdminView';
+import OrdersAdminView from './pages/admin/OrdersAdminView';
+import UsersAdminView from './pages/admin/UsersAdminView';
+import InfoPageView, { type InfoPageKey } from './pages/InfoPageView';
 
 export type RouteKey =
   | 'home'
