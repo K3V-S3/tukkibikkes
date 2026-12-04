@@ -98,6 +98,9 @@ interface UserRow {
 }
 
 const MAX_BODY = 5 * 1024 * 1024;
+const DEFAULT_PRODUCT_IMAGE =
+  'https://images.unsplash.com/photo-1558618666-fcd25c85cd64?w=600&h=400&fit=crop&auto=format';
+const MAX_DATA_IMAGE_CHARS = 4_200_000;
 const jsonHeaders = {
   'content-type': 'application/json; charset=utf-8',
   'cache-control': 'no-store',
@@ -203,6 +206,16 @@ function validEmail(v: unknown): v is string {
 
 function text(v: unknown, max: number) {
   return typeof v === 'string' ? v.trim().slice(0, max) : '';
+}
+
+function sanitizeProductImage(rawInput: unknown, fallback: string): string {
+  if (typeof rawInput !== 'string') return fallback;
+  const trimmed = rawInput.trim();
+  if (!trimmed) return fallback;
+  if (/^data:image\/(png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=]+$/i.test(trimmed)) {
+    return trimmed.length <= MAX_DATA_IMAGE_CHARS ? trimmed : fallback;
+  }
+  return text(trimmed, 500) || fallback;
 }
 
 async function body(req: Request) {
@@ -1274,9 +1287,7 @@ async function app(req: Request, env: Env, ctx?: ExecutionContextLike): Promise<
         ? Math.round(b.originalPrice)
         : null;
     const description = text(b.description, 2000);
-    const imageUrl =
-      text(b.imageUrl, 500) ||
-      'https://images.unsplash.com/photo-1558618666-fcd25c85cd64?w=600&h=400&fit=crop&auto=format';
+    const imageUrl = sanitizeProductImage(b.imageUrl, DEFAULT_PRODUCT_IMAGE);
     const stock = Math.max(0, Math.trunc(Number(b.stock) || 0));
     const active = b.active === false ? 0 : 1;
     const specsJson =
@@ -1285,7 +1296,7 @@ async function app(req: Request, env: Env, ctx?: ExecutionContextLike): Promise<
         : '{}';
     const pid = id('p');
     const stamp = now();
-   await db
+    await db
       .prepare(
         'INSERT INTO products(id,name,brand,category,price,original_price,description,specs_json,image_url,additional_images_json,stock,active,sold,rating,reviews_count,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,0,5.0,0,?,?)',
       )
@@ -1342,8 +1353,8 @@ async function app(req: Request, env: Env, ctx?: ExecutionContextLike): Promise<
     const nextDescription =
       typeof b.description === 'string' ? text(b.description, 2000) : existing.description;
     const nextImageUrl =
-      typeof b.imageUrl === 'string' && b.imageUrl.trim()
-        ? text(b.imageUrl, 500)
+      typeof b.imageUrl === 'string'
+        ? sanitizeProductImage(b.imageUrl, existing.image_url)
         : existing.image_url;
     const nextStock =
       typeof b.stock === 'number' && Number.isInteger(b.stock) && b.stock >= 0
