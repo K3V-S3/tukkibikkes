@@ -23,10 +23,14 @@ const CATEGORY_LABEL_MAP: Record<string, string> = {
 };
 
 export default function ProductDetailView({ state, actions, product: productProp }: Props) {
-  const { products, selectedProductId, productReviews, currentUser } = state;
+  const safeProducts = Array.isArray(state?.products) ? state.products : [];
+  const selectedProductId = state?.selectedProductId;
+  const safeProductReviews = Array.isArray(state?.productReviews) ? state.productReviews : [];
+  const currentUser = state?.currentUser ?? null;
   const { goBackFromProduct, addToCart, addProductReview, navigate } = actions;
 
-  const rawProduct = productProp ?? products.find((p) => p.id === selectedProductId);
+  const rawProduct =
+    productProp ?? safeProducts.find((p) => p && p.id === selectedProductId) ?? null;
   const [qty, setQty] = useState(1);
   const [cartFeedback, setCartFeedback] = useState<{ ok: boolean; text: string } | null>(null);
   const [selectedImage, setSelectedImage] = useState<string | null>(null);
@@ -60,9 +64,11 @@ export default function ProductDetailView({ state, actions, product: productProp
       ? Math.round(((product.originalPrice - product.price) / product.originalPrice) * 100)
       : 0;
 
-  const images = getProductImages(product.imageUrl, product.additionalImageUrls);
-  const activeIndex = selectedImage && images.includes(selectedImage) ? images.indexOf(selectedImage) : 0;
-  const activeImg = images[activeIndex] || product.imageUrl;
+  const rawImages = getProductImages(product.imageUrl, product.additionalImageUrls);
+  const images = Array.isArray(rawImages) ? rawImages : [];
+  const activeIndex =
+    selectedImage && images.includes(selectedImage) ? images.indexOf(selectedImage) : 0;
+  const activeImg = images[activeIndex] || product.imageUrl || '';
 
   const stepImage = (delta: number) => {
     if (images.length <= 1) return;
@@ -70,13 +76,18 @@ export default function ProductDetailView({ state, actions, product: productProp
     setSelectedImage(images[nextIdx]);
   };
 
-  const reviews = productReviews.filter((r) => r.productId === product.id);
-  const outOfStock = !product.active || product.stock <= 0;
-  const maxBuyable = Math.max(1, Math.min(20, product.stock));
+  const reviews = safeProductReviews.filter((r) => r && r.productId === product.id);
+  const stockCount = Number(product.stock) || 0;
+  const stockMin = Number((product as { stockMinimo?: number }).stockMinimo) || 0;
+  const ratingValue = Number(product.rating) || 0;
+  const reviewsCount = Number(product.reviews) || reviews.length;
+  const soldCount = Number(product.sold) || 0;
+  const outOfStock = !product.active || stockCount <= 0;
+  const maxBuyable = Math.max(1, Math.min(20, stockCount));
 
   const handleAddToCart = () => {
     const result = addToCart(product, qty);
-    if (result.ok) {
+    if (result?.ok) {
       setCartFeedback({
         ok: true,
         text: `Se agregaron ${qty} ${qty === 1 ? 'unidad' : 'unidades'} al carrito.`,
@@ -84,7 +95,7 @@ export default function ProductDetailView({ state, actions, product: productProp
     } else {
       setCartFeedback({
         ok: false,
-        text: result.error || 'No se pudo agregar al carrito.',
+        text: result?.error || 'No se pudo agregar al carrito.',
       });
     }
   };
@@ -242,19 +253,19 @@ export default function ProductDetailView({ state, actions, product: productProp
             </h1>
             <div className="flex flex-wrap items-center gap-4 mt-3 text-xs text-[var(--text-secondary)]">
               <span className="tabular-nums font-medium">
-                ★ {product.rating.toFixed(1)} ({product.reviews} reseñas)
+                ★ {ratingValue.toFixed(1)} ({reviewsCount} reseñas)
               </span>
-              <span className="tabular-nums">· {product.sold} unidades vendidas</span>
+              <span className="tabular-nums">· {soldCount} unidades vendidas</span>
               <span
                 className={`tabular-nums font-semibold ${
                   outOfStock
                     ? 'text-red-400'
-                    : product.stock <= product.stockMinimo
+                    : stockCount <= stockMin
                       ? 'text-amber-400'
                       : 'text-emerald-400'
                 }`}
               >
-                · {outOfStock ? 'Agotado' : `${product.stock} disponibles en inventario`}
+                · {outOfStock ? 'Agotado' : `${stockCount} disponibles en inventario`}
               </span>
             </div>
           </div>
@@ -285,7 +296,7 @@ export default function ProductDetailView({ state, actions, product: productProp
               Material / Composición
             </span>
             <span className="text-sm font-semibold text-[var(--text-primary)]">
-              {product.material}
+              {product.material || 'No especificado'}
             </span>
           </div>
 
@@ -356,21 +367,25 @@ export default function ProductDetailView({ state, actions, product: productProp
           </div>
 
           {/* Technical Specs */}
-          {Object.keys(product.specs || {}).length > 0 && (
-            <div className="bg-[var(--bg-panel)] border border-[var(--border-color)] rounded-2xl p-5">
-              <h2 className="text-xs font-bold uppercase tracking-widest text-[var(--text-muted)] mb-4">
-                Especificaciones técnicas
-              </h2>
-              <dl className="divide-y divide-[var(--border-color)]">
-                {Object.entries(product.specs).map(([key, value]) => (
-                  <div key={key} className="py-2.5 flex items-center justify-between gap-4 text-sm">
-                    <dt className="text-[var(--text-secondary)]">{key}</dt>
-                    <dd className="font-medium text-[var(--text-primary)] text-right">{value}</dd>
-                  </div>
-                ))}
-              </dl>
-            </div>
-          )}
+          {product.specs &&
+            typeof product.specs === 'object' &&
+            Object.keys(product.specs).length > 0 && (
+              <div className="bg-[var(--bg-panel)] border border-[var(--border-color)] rounded-2xl p-5">
+                <h2 className="text-xs font-bold uppercase tracking-widest text-[var(--text-muted)] mb-4">
+                  Especificaciones técnicas
+                </h2>
+                <dl className="divide-y divide-[var(--border-color)]">
+                  {Object.entries(product.specs).map(([key, value]) => (
+                    <div key={key} className="py-2.5 flex items-center justify-between gap-4 text-sm">
+                      <dt className="text-[var(--text-secondary)]">{key}</dt>
+                      <dd className="font-medium text-[var(--text-primary)] text-right">
+                        {String(value ?? '')}
+                      </dd>
+                    </div>
+                  ))}
+                </dl>
+              </div>
+            )}
         </motion.div>
       </div>
 
